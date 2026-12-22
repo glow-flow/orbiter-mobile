@@ -106,6 +106,13 @@ jobs:
           rsync -am --include='*.vs' --include='*.fs' --include='*.inc' --exclude='*' \
             OVP/OGLClient/shaders/ "$ASSETS/Modules/OGLClient/"
 
+          # Star & constellation catalogs required by CelestialSphere::LoadStars()
+          for binfile in Star.bin Constell.bin Constell2.bin; do
+            if [ -f "BinAssets/$binfile" ]; then
+              cp "BinAssets/$binfile" "$ASSETS/$binfile"
+            fi
+          done
+
           # Configs & Scenarios (filter gamecontrollerdb.txt to Android entries only)
           if [ -d Config ]; then
             rsync -am --include='*/' --include='*.cfg' --include='*.txt' --exclude='*' \
@@ -190,6 +197,7 @@ jobs:
           test -f "$ASSETS/Modules/OGLClient/Mesh.vs"
           test -f "$ASSETS/Config/Sol.cfg"
           test -f "$ASSETS/XRSound.cfg"
+          test -f "$ASSETS/Star.bin"
 
           # Automated CI Size Budget Check
           ASSETS_MB=$(du -sm "$ASSETS" | cut -f1)

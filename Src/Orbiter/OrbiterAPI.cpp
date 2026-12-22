@@ -260,7 +260,7 @@ DLLEXPORT CELBODY *oapiGetCelbodyInterface (OBJHANDLE hBody)
 
 DLLEXPORT VESSEL *oapiGetFocusInterface ()
 {
-	return g_focusobj->GetModuleInterface();
+	return g_focusobj ? g_focusobj->GetModuleInterface() : nullptr;
 }
 
 DLLEXPORT OBJHANDLE oapiCreateVessel (const char *name, const char *classname, const VESSELSTATUS &status)

@@ -76,9 +76,8 @@ void CelestialSphere::LoadStars ()
 	// Read binary data from file
 	FILE *f = fopen ("Star.bin", "rb");
 	if (!f) {
-		oapiWriteLog("WARNING: Cannot open Star.bin");
-		printf("WARNING: Cannot open Star.bin\n");
-		exit(-1);
+		oapiWriteLog("WARNING: Cannot open Star.bin (background stars disabled)");
+		nstars = 0;
 		return;
 	}
 
@@ -90,8 +89,14 @@ void CelestialSphere::LoadStars ()
 		float x,y,z,mag;
 	};
 
-	size_t len = fseek(f, 0, SEEK_END);
-	len = ftell(f);
+	fseek(f, 0, SEEK_END);
+	long flen = ftell(f);
+	if (flen <= 0) {
+		fclose(f);
+		nstars = 0;
+		return;
+	}
+	size_t len = (size_t)flen;
 	rewind(f);
 
 	struct StarRec *buf = (struct StarRec *)new char[len];
@@ -144,17 +149,21 @@ void CelestialSphere::LoadStars ()
 
 		delete[]vbuf;
 	} else {
-		fprintf(stderr, "Cannot read %zu bytes (%zu read)\n", len, r);
-		exit(-1);
+		oapiWriteLog("WARNING: Incomplete read of Star.bin");
+		nstars = 0;
 	}
 	delete []buf;
 }
 void CelestialSphere::LoadConstellationLines ()
 {
-	VERTEX_XYZ *cnstvtx;
+	VERTEX_XYZ *cnstvtx = nullptr;
 	const int maxline = 1000; // plenty for default data base, but check with custom data bases!
 	GraphicsClient::ConstRec *cline = new GraphicsClient::ConstRec[maxline];
 	ncline = g_client->LoadConstellationLines (maxline, cline);
+	if (!ncline) {
+		delete []cline;
+		return;
+	}
 	if (ncline) {
 		cnstvtx = new VERTEX_XYZ[ncline*2]; // two end points per line
 		double xz;
@@ -192,6 +201,7 @@ void CelestialSphere::LoadConstellationLines ()
 
 void CelestialSphere::RenderStars (OGLCamera *c, VECTOR3 &bgcol)
 {
+	if (!m_starsVAO || nstars == 0) return;
 	int bglvl = std::min (255, (int)((std::min(bgcol.x,1.0) + std::min(bgcol.y,1.0) + std::min(bgcol.z,1.0))*128.0));
 	int ns = std::min ((int)nstars, lvlid[bglvl]);
 
@@ -206,6 +216,7 @@ void CelestialSphere::RenderStars (OGLCamera *c, VECTOR3 &bgcol)
 }
 void CelestialSphere::RenderConstellations (VECTOR3 &col, OGLCamera *c)
 {
+	if (!m_constellationsVAO || ncline == 0) return;
 	auto vp = c->GetViewProjectionMatrix();
 	Renderer::Bind(m_constellationsShader);
 	m_constellationsShader->SetMat4("u_ViewProjection", *vp);

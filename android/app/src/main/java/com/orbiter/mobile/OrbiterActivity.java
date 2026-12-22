@@ -20,7 +20,7 @@ import java.util.concurrent.CountDownLatch;
 
 public class OrbiterActivity extends SDLActivity {
     private static final String TAG = "OrbiterActivity";
-    private static final String ASSET_VERSION = "0.8.4-mvp1";
+    private static final String ASSET_VERSION = "0.8.5-bootfix";
     private static volatile OrbiterActivity sInstance;
     private final CountDownLatch assetsReadyLatch = new CountDownLatch(1);
 

@@ -17,12 +17,13 @@ out float flogz;
 
 void main()
 {
-	gl_Position =  u_ViewProjection * u_Model * vec4(a_Position, 1.0);
-    flogz = VS_LOGZ();
-
-   	TexCoord = a_TexCoord;
-    FragPos = vec3(u_Model * vec4(a_Position, 1.0));
-    Normal = mat3(transpose(inverse(u_Model))) * a_Normal;
-    if(u_NormalMap)
-        Tangent = mat3(transpose(inverse(u_Model))) * a_Tangent;  
+	vec4 worldPos = u_Model * vec4(a_Position, 1.0);
+	vec4 clipPos = u_ViewProjection * worldPos;
+	gl_Position = clipPos;
+	flogz = max(1e-6, clipPos.w + 1.0);
+	TexCoord = a_TexCoord;
+	FragPos = worldPos.xyz;
+	Normal = mat3(u_Model) * a_Normal;
+	if(u_NormalMap)
+		Tangent = mat3(u_Model) * a_Tangent;
 }
