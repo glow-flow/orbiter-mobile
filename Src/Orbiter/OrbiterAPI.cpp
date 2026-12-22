@@ -2495,7 +2495,7 @@ DLLEXPORT bool oapiSocketBind (SOCKETHANDLE h, const char *addr, int port) {
 	sa.sin_family = AF_INET;
 	sa.sin_addr.s_addr = inet_addr(addr);
 	sa.sin_port = htons( port );
-	bool status = bind( s, (struct sockaddr*)&sa, sizeof(sa) ) == 0;
+	bool status = ::bind( s, (struct sockaddr*)&sa, sizeof(sa) ) == 0;
 	return status;
 }
 
