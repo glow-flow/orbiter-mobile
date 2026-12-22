@@ -106,11 +106,11 @@ void DlgLaunchpad::DrawExtra() {
     ImGuiWindowFlags window_flags = ImGuiWindowFlags_HorizontalScrollbar;
     static float sz1 = 0.0;
     float sz2;
-    #ifdef __ANDROID__
-        ImGui::Splitter(true, 0.42f, 28.0f,
+#ifdef __ANDROID__
+    ImGui::Splitter(true, 0.42f, 28.0f, &sz1, &sz2, 8, 8, ImGui::GetContentRegionAvail().y);
 #else
-        ImGui::Splitter(true, 0.3f, 8.0f,
-#endif &sz1, &sz2, 8, 8, ImGui::GetContentRegionAvail().y);
+    ImGui::Splitter(true, 0.3f, 8.0f, &sz1, &sz2, 8, 8, ImGui::GetContentRegionAvail().y);
+#endif
     ImGui::BeginChild("ChildL", ImVec2(sz1, ImGui::GetContentRegionAvail().y), true, window_flags);
 
 	LaunchpadItem *lpi = nullptr;
