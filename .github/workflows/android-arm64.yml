@@ -66,7 +66,7 @@ jobs:
             EarthAtm2006 EarthAtmJ71G EarthAtmNRLMSISE00 MarsAtm2006 VenusAtm2006 \
             Moon Galsat Io Europa Ganymede Callisto \
             Satsat Mimas Enceladus Tethys Dione Rhea Titan Hyperion Iapetus \
-            OGLClient ShuttlePB ISS DeltaGlider ShuttleA ShuttleA_pl XRSound_dll main -j$(nproc)
+            OGLClient ShuttlePB ISS DeltaGlider ShuttleA ShuttleA_PL XRSound_dll main -j$(nproc)
 
       - name: Verify ARM64 ELF binaries
         run: |
