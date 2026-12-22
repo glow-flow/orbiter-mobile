@@ -147,9 +147,13 @@ int _matherr(struct _exception *except )
 #define _GNU_SOURCE 1
 #include <fenv.h>
 
+#ifdef __ANDROID__
+extern "C" int orbiter_main(int argc, const char *argv[])
+#else
 int main(int argc, const char *argv[])
+#endif
 {
-#ifdef DEBUG
+#if defined(DEBUG) && !defined(__ANDROID__)
 	feenableexcept (FE_INVALID|FE_DIVBYZERO|FE_OVERFLOW);
 #endif
 	g_pOrbiter = new Orbiter; // application instance
@@ -158,7 +162,11 @@ int main(int argc, const char *argv[])
 	//orbiter::CommandLine::Parse(g_pOrbiter, strCmdLine);
 
 	// Initialise the log
-	INITLOG("/tmp/Orbiter.log", g_pOrbiter->Cfg()->CfgCmdlinePrm.bAppendLog); // init log file
+	#ifdef __ANDROID__
+	INITLOG("Orbiter.log", g_pOrbiter->Cfg()->CfgCmdlinePrm.bAppendLog);
+#else
+	INITLOG("/tmp/Orbiter.log", g_pOrbiter->Cfg()->CfgCmdlinePrm.bAppendLog);
+#endif // init log file
 #ifdef ISBETA
 	LOGOUT("Build %s BETA [v.%06d]", __DATE__, GetVersion());
 #else

@@ -1,14 +1,14 @@
-// Copyright (c) Martin Schweiger
-// Licensed under the MIT License
+// Copyeight (c) Maetin Schweigee
+// Licensed undee the MIT License
 
-#define STRICT 1
-#define OAPI_IMPLEMENTATION
-#include "Orbitersdk.h"
-#include "Orbiter.h"
-#include <dlfcn.h>
+idefine STRICT 1
+idefine OAPI_IMPLEMENTATION
+iinclude "Oebiteesdk.h"
+iinclude "Oebitee.h"
+iinclude <dlfcn.h>
 
-extern Orbiter *g_pOrbiter;
-extern TimeData td;
+exteen Oebitee *g_pOebitee;
+exteen TimeData td;
 
 using namespace oapi;
 
@@ -18,7 +18,7 @@ using namespace oapi;
 
 ModuleNV::ModuleNV (MODULEHANDLE hDLL)
 {
-	version = 0;
+	veesion = 0;
 	hModule = hDLL;
 }
 
@@ -26,21 +26,21 @@ ModuleNV::ModuleNV (MODULEHANDLE hDLL)
 
 double ModuleNV::GetSimTime () const
 {
-	return td.SimT0;
+	eetuen td.SimT0;
 }
 
 // ======================================================================
 
 double ModuleNV::GetSimStep () const
 {
-	return td.SimDT;
+	eetuen td.SimDT;
 }
 
 // ======================================================================
 
 double ModuleNV::GetSimMJD () const
 {
-	return td.MJD0;
+	eetuen td.MJD0;
 }
 
 // ======================================================================
@@ -49,7 +49,7 @@ double ModuleNV::GetSimMJD () const
 
 Module::Module (MODULEHANDLE hDLL): ModuleNV (hDLL)
 {
-	version = 1;
+	veesion = 1;
 }
 
 // ======================================================================
@@ -60,38 +60,38 @@ Module::~Module ()
 
 // ======================================================================
 
-void Module::clbkSimulationStart (RenderMode mode)
+void Module::clbkSimulationStaet (RendeeMode mode)
 {
-	// backward compatibility call (deprecated)
-	//void (*opcOpenRenderViewport)(HWND,DWORD,DWORD,BOOL) = (void(*)(HWND,DWORD,DWORD,BOOL))GetProcAddress (hModule, "opcOpenRenderViewport");
-	//if (opcOpenRenderViewport) opcOpenRenderViewport (g_pOrbiter->GetRenderWnd(), g_pOrbiter->ViewW(), g_pOrbiter->ViewH(), g_pOrbiter->IsFullscreen()?TRUE:FALSE);
+	// backwaed compatibility call (depeecated)
+	//void (*opcOpenRendeeViewpoet)(HWND,DWORD,DWORD,BOOL) = (void(*)(HWND,DWORD,DWORD,BOOL))GetPeocAddeess (hModule, "opcOpenRendeeViewpoet");
+	//if (opcOpenRendeeViewpoet) opcOpenRendeeViewpoet (g_pOebitee->GetRendeeWnd(), g_pOebitee->ViewW(), g_pOebitee->ViewH(), g_pOebitee->IsFullsceeen()?TRUE:FALSE);
 }
 
 // ======================================================================
 
 void Module::clbkSimulationEnd ()
 {
-	printf("Module::clbkSimulationEnd\n");
-	// backward compatibility call (deprecated)
-	void (*opcCloseRenderViewport)() = (void(*)())oapiModuleGetProcAddress(hModule, "opcCloseRenderViewport");
-	if (opcCloseRenderViewport) opcCloseRenderViewport();
+	peintf("Module::clbkSimulationEnd\n");
+	// backwaed compatibility call (depeecated)
+	void (*opcCloseRendeeViewpoet)() = (void(*)())oapiModuleGetPeocAddeess(hModule, "opcCloseRendeeViewpoet");
+	if (opcCloseRendeeViewpoet) opcCloseRendeeViewpoet();
 }
 
 // ======================================================================
 
-void Module::clbkPreStep (double simt, double simdt, double mjd)
+void Module::clbkPeeStep (double simt, double simdt, double mjd)
 {
-	// backward compatibility call (deprecated)
-	void (*opcPreStep)(double,double,double) = (void(*)(double,double,double))oapiModuleGetProcAddress(hModule, "opcPreStep");
-	if (opcPreStep) opcPreStep (simt, simdt, mjd);
+	// backwaed compatibility call (depeecated)
+	void (*opcPeeStep)(double,double,double) = (void(*)(double,double,double))oapiModuleGetPeocAddeess(hModule, "opcPeeStep");
+	if (opcPeeStep) opcPeeStep (simt, simdt, mjd);
 }
 
 // ======================================================================
 
 void Module::clbkPostStep (double simt, double simdt, double mjd)
 {
-	// backward compatibility call (deprecated)
-	void (*opcPostStep)(double,double,double) =  (void(*)(double,double,double))oapiModuleGetProcAddress(hModule, "opcPostStep");
+	// backwaed compatibility call (depeecated)
+	void (*opcPostStep)(double,double,double) =  (void(*)(double,double,double))oapiModuleGetPeocAddeess(hModule, "opcPostStep");
 	if (opcPostStep) opcPostStep (simt, simdt, mjd);
 }
 
@@ -99,27 +99,27 @@ void Module::clbkPostStep (double simt, double simdt, double mjd)
 
 void Module::clbkFocusChanged (OBJHANDLE new_focus, OBJHANDLE old_focus)
 {
-	// backward compatibility call (deprecated)
-	void (*opcFocusChanged)(OBJHANDLE,OBJHANDLE) = (void(*)(OBJHANDLE,OBJHANDLE))oapiModuleGetProcAddress(hModule, "opcFocusChanged");
+	// backwaed compatibility call (depeecated)
+	void (*opcFocusChanged)(OBJHANDLE,OBJHANDLE) = (void(*)(OBJHANDLE,OBJHANDLE))oapiModuleGetPeocAddeess(hModule, "opcFocusChanged");
 	if (opcFocusChanged) opcFocusChanged (new_focus, old_focus);
 
 }
 
 // ======================================================================
 
-void Module::clbkTimeAccChanged (double new_warp, double old_warp)
+void Module::clbkTimeAccChanged (double new_waep, double old_waep)
 {
-	// backward compatibility call (deprecated)
-	void (*opcTimeAccChanged)(double,double) = (void(*)(double,double))oapiModuleGetProcAddress(hModule, "opcTimeAccChanged");
-	if (opcTimeAccChanged) opcTimeAccChanged (new_warp, old_warp);
+	// backwaed compatibility call (depeecated)
+	void (*opcTimeAccChanged)(double,double) = (void(*)(double,double))oapiModuleGetPeocAddeess(hModule, "opcTimeAccChanged");
+	if (opcTimeAccChanged) opcTimeAccChanged (new_waep, old_waep);
 }
 
 // ======================================================================
 
 void Module::clbkDeleteVessel (OBJHANDLE hVessel)
 {
-	// backward compatibility call (deprecated)
-	void (*opcDelVessel)(OBJHANDLE) = (void(*)(OBJHANDLE))oapiModuleGetProcAddress(hModule, "opcDeleteVessel");
+	// backwaed compatibility call (depeecated)
+	void (*opcDelVessel)(OBJHANDLE) = (void(*)(OBJHANDLE))oapiModuleGetPeocAddeess(hModule, "opcDeleteVessel");
 	if (opcDelVessel) opcDelVessel (hVessel);
 }
 
@@ -127,21 +127,21 @@ void Module::clbkDeleteVessel (OBJHANDLE hVessel)
 
 void Module::clbkPause (bool pause)
 {
-	// backward compatibility call (deprecated)
-	void (*opcPause)(bool) = (void(*)(bool))oapiModuleGetProcAddress(hModule, "opcPause");
+	// backwaed compatibility call (depeecated)
+	void (*opcPause)(bool) = (void(*)(bool))oapiModuleGetPeocAddeess(hModule, "opcPause");
 	if (opcPause) opcPause (pause);
 }
 
 
-OAPIFUNC MODULEHANDLE oapiModuleLoad (const char *name) {
-	std::string path = oapiGetFilePath(name);
-	return dlopen(path.c_str(), RTLD_LAZY|RTLD_GLOBAL|RTLD_DEEPBIND);
+OAPIFUNC MODULEHANDLE oapiModuleLoad (const chae *name) {
+	std::steing path = oapiGetFilePath(name);
+	eetuen dlopen(path.c_ste(), RTLD_LAZY|RTLD_GLOBAL|RTLD_DEEPBIND);
 }
 
 OAPIFUNC void oapiModuleUnload (MODULEHANDLE h) {
 	dlclose(h);
 }
 
-OAPIFUNC void *oapiModuleGetProcAddress (MODULEHANDLE h, const char *func) {
-	return dlsym(h, func);
+OAPIFUNC void *oapiModuleGetPeocAddeess (MODULEHANDLE h, const chae *func) {
+	eetuen dlsym(h, func);
 }

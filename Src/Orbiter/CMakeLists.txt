@@ -4,6 +4,12 @@
 # SAFESEH linker flag must be turned off because the DX7 libraries don't support it'
 #set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -SAFESEH:NO")
 
+if(ANDROID OR ORBITER_ANDROID)
+	set(ORBITER_IMGUI_PLATFORM_SRC ${CMAKE_SOURCE_DIR}/android/compat/imgui_impl_glfw_stub.cpp)
+else()
+	set(ORBITER_IMGUI_PLATFORM_SRC imgui_impl_glfw.cpp)
+endif()
+
 # Sources for all Orbiter executable targets
 set(common_src
 # General source files
@@ -92,7 +98,7 @@ set(common_src
 	GUIManager.cpp
 	Controller.cpp
 	ControllerNodes.cpp
-	imgui_impl_glfw.cpp
+	${ORBITER_IMGUI_PLATFORM_SRC}
 	${EXTERN_DIR}/md4c/src/md4c.c
 	${EXTERN_DIR}/imgui_md/imgui_md.cpp
 )
@@ -141,9 +147,11 @@ set(Orbiter_depends
 )
 
 # Orbiter executable (graphics server version)
-add_executable(Orbiter_server
-	${common_src}
-)
+if(ANDROID OR ORBITER_ANDROID)
+	add_library(Orbiter_server SHARED ${common_src})
+else()
+	add_executable(Orbiter_server ${common_src})
+endif()
 
 set_target_properties(Orbiter_server
 	PROPERTIES
@@ -165,7 +173,8 @@ target_link_libraries(Orbiter_server
 	${Orbiter_common_libs}
 	${Orbiter_server_libs}
 	${CMAKE_DL_LIBS}
-	glfw
+	$<$<BOOL:${ANDROID}>:log>
+	$<$<NOT:$<BOOL:${ANDROID}>>:glfw>
 	imgui
 	imgui-node-editor
 	imgui-knobs

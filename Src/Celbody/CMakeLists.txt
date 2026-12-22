@@ -1,6 +1,10 @@
 # Copyright (c) Martin Schweiger
 # Licensed under the MIT License
 
+if(ANDROID OR ORBITER_ANDROID)
+	link_libraries(Orbiter_server log)
+endif()
+
 add_subdirectory(Sol)
 add_subdirectory(Vsop87)
 add_subdirectory(Moon)
