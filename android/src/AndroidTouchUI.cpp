@@ -439,8 +439,8 @@ bool HandleHudTap(VESSEL *v, float px, float py) {
                 v->SetControlSurfaceLevel(AIRCTRL_ELEVATORTRIM, trim);
             }
         } else if (g_layout.sysBtns[6].Contains(px, py)) {
-            if (v && v->GetDockCount() > 0) {
-                for (DWORD dp = 0; dp < v->GetDockCount(); ++dp) {
+            if (v && v->DockCount() > 0) {
+                for (uint32_t dp = 0; dp < v->DockCount(); ++dp) {
                     if (v->DockingStatus(dp) == 1) { v->Undock(dp); break; }
                 }
             }
