@@ -1,8 +1,11 @@
 package com.orbiter.mobile;
 
+import android.content.Context;
 import android.content.res.AssetManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.util.Log;
 import android.view.WindowManager;
 import org.libsdl.app.SDLActivity;
@@ -17,8 +20,30 @@ import java.util.concurrent.CountDownLatch;
 
 public class OrbiterActivity extends SDLActivity {
     private static final String TAG = "OrbiterActivity";
-    private static final String ASSET_VERSION = "0.8.3-wave4";
+    private static final String ASSET_VERSION = "0.8.4-mvp1";
+    private static volatile OrbiterActivity sInstance;
     private final CountDownLatch assetsReadyLatch = new CountDownLatch(1);
+
+    // Called from native AndroidTouchUI via JNI for tactile flight feedback
+    public static void triggerHaptic(int durationMs, int amplitude) {
+        OrbiterActivity act = sInstance;
+        if (act == null || durationMs <= 0) return;
+        try {
+            Vibrator vib = (Vibrator) act.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib == null || !vib.hasVibrator()) return;
+            int clampedMs = Math.max(10, Math.min(durationMs, 400));
+            int clampedAmp = Math.max(1, Math.min(amplitude, 255));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (vib.hasAmplitudeControl()) {
+                    vib.vibrate(VibrationEffect.createOneShot(clampedMs, clampedAmp));
+                } else {
+                    vib.vibrate(VibrationEffect.createOneShot(clampedMs, VibrationEffect.DEFAULT_AMPLITUDE));
+                }
+            }
+        } catch (Throwable ignored) {
+            // Never crash simulation on OEM vibrator quirks
+        }
+    }
 
     @Override
     protected String[] getLibraries() {
@@ -32,6 +57,7 @@ public class OrbiterActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        sInstance = this;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;

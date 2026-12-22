@@ -2,7 +2,9 @@
 
 #include "AndroidTouchUI.h"
 #include "AndroidTouchLogic.hpp"
+#include "MissionDirectorLogic.hpp"
 #include <SDL.h>
+#include <jni.h>
 #include "GUIManager.h"
 #include "Orbiter.h"
 #include "OrbiterAPI.h"
@@ -117,6 +119,326 @@ struct HudLayout {
 };
 
 HudLayout g_layout;
+
+// --- MVP Fase 1: Mission Director, Progress Persistence & Haptic Juice ---
+orbiter_mission::MissionState g_mission;
+bool g_progressLoaded = false;
+int g_bestScore[static_cast<int>(orbiter_mission::MissionId::Count)] = {0};
+char g_bestRank[static_cast<int>(orbiter_mission::MissionId::Count)] = {'-', '-', '-', '-', '-', '-'};
+int g_pilotStreak = 0;
+bool g_missionResultRecorded = false;
+bool g_debriefDismissed = false;
+bool g_hasStartPos = false;
+VECTOR3 g_startGlobalPos = {0.0, 0.0, 0.0};
+double g_prevThrottle = 0.0;
+bool g_prevGround = true;
+Uint32 g_lastHapticTicks = 0;
+
+void TriggerHaptic(int durationMs, int amplitude) {
+    Uint32 now = SDL_GetTicks();
+    if (now - g_lastHapticTicks < 80u) return;
+    g_lastHapticTicks = now;
+
+    JNIEnv *env = reinterpret_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    if (!env) return;
+    jclass cls = env->FindClass("com/orbiter/mobile/OrbiterActivity");
+    if (!cls) {
+        env->ExceptionClear();
+        return;
+    }
+    jmethodID mid = env->GetStaticMethodID(cls, "triggerHaptic", "(II)V");
+    if (mid) {
+        env->CallStaticVoidMethod(cls, mid, static_cast<jint>(durationMs), static_cast<jint>(amplitude));
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    env->DeleteLocalRef(cls);
+}
+
+void LoadProgressOnce() {
+    if (g_progressLoaded) return;
+    g_progressLoaded = true;
+    FILE *fp = std::fopen("orbiter_mobile_progress.txt", "r");
+    if (!fp) return;
+    char line[128];
+    while (std::fgets(line, sizeof(line), fp)) {
+        int id = 0, sc = 0;
+        char rk = '-';
+        if (std::sscanf(line, "streak=%d", &g_pilotStreak) == 1) continue;
+        if (std::sscanf(line, "m%d=%d,%c", &id, &sc, &rk) == 3) {
+            if (id >= 0 && id < static_cast<int>(orbiter_mission::MissionId::Count)) {
+                g_bestScore[id] = std::clamp(sc, 0, 1000);
+                g_bestRank[id] = rk;
+            }
+        }
+    }
+    std::fclose(fp);
+}
+
+void SaveProgress() {
+    FILE *fp = std::fopen("orbiter_mobile_progress.txt", "w");
+    if (!fp) return;
+    std::fprintf(fp, "streak=%d\n", g_pilotStreak);
+    for (int i = 1; i < static_cast<int>(orbiter_mission::MissionId::Count); ++i) {
+        std::fprintf(fp, "m%d=%d,%c\n", i, g_bestScore[i], g_bestRank[i]);
+    }
+    std::fclose(fp);
+}
+
+ImU32 RankColor(char rank) {
+    switch (rank) {
+        case 'S': return IM_COL32(255, 210, 60, 255);
+        case 'A': return IM_COL32(70, 215, 255, 255);
+        case 'B': return IM_COL32(80, 225, 130, 255);
+        case 'C': return IM_COL32(245, 190, 65, 255);
+        default:  return IM_COL32(235, 95, 85, 255);
+    }
+}
+
+void RenderMissionAndJuice(VESSEL *v, float w, float h) {
+    using namespace orbiter_mission;
+    LoadProgressOnce();
+
+    OBJHANDLE hv = v->GetHandle();
+    MissionTelemetry tel{};
+    tel.simTime = oapiGetSimTime();
+    tel.altitudeM = v->GetAltitude();
+    double airspd = 0.0;
+    if (oapiGetAirspeed(hv, &airspd)) tel.airspeedMs = airspd;
+
+    VECTOR3 hvVec = {0.0, 0.0, 0.0};
+    if (v->GetHorizonAirspeedVector(hvVec)) {
+        tel.verticalSpeedMs = hvVec.y;
+    }
+
+    tel.mainThrottle = v->GetThrusterGroupLevel(THGROUP_MAIN);
+    double fuelMass = oapiGetFuelMass(hv);
+    double maxFuel = oapiGetMaxFuelMass(hv);
+    tel.fuelPct = (maxFuel > 1e-3) ? std::clamp((fuelMass / maxFuel) * 100.0, 0.0, 100.0) : 100.0;
+
+    VECTOR3 forceVec = {0.0, 0.0, 0.0};
+    double mass = v->GetMass();
+    if (mass > 1e-3 && v->GetForceVector(forceVec)) {
+        double fMag = std::sqrt(forceVec.x * forceVec.x + forceVec.y * forceVec.y + forceVec.z * forceVec.z);
+        tel.gForce = fMag / (mass * 9.80665);
+    }
+    tel.pitchDeg = v->GetPitch() * 57.29577951308232;
+    tel.dynPressurePa = v->GetDynPressure();
+    tel.groundContact = v->GroundContact();
+
+    uint32_t dcnt = v->DockCount();
+    for (uint32_t i = 0; i < dcnt; ++i) {
+        if (v->DockingStatus(i) != 0) {
+            tel.docked = true;
+            break;
+        }
+    }
+
+    VECTOR3 gpos = {0.0, 0.0, 0.0};
+    v->GetGlobalPos(gpos);
+    if (!g_hasStartPos && g_mission.status == MissionStatus::Active) {
+        g_startGlobalPos = gpos;
+        g_hasStartPos = true;
+    }
+    if (g_hasStartPos) {
+        double dx = gpos.x - g_startGlobalPos.x;
+        double dy = gpos.y - g_startGlobalPos.y;
+        double dz = gpos.z - g_startGlobalPos.z;
+        tel.horizontalDistM = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    // Tactile haptic signatures for ignition & touchdown
+    if (g_prevThrottle < 0.15 && tel.mainThrottle >= 0.65) {
+        TriggerHaptic(180, 210);
+    }
+    if (!g_prevGround && tel.groundContact) {
+        TriggerHaptic(140, 240);
+    }
+    g_prevThrottle = tel.mainThrottle;
+    g_prevGround = tel.groundContact;
+
+    // 1. AMOLED Plasma / Heat Glow Vignette (zero extra FBO cost)
+    float heat = ComputeHeatGlowIntensity(tel.dynPressurePa, tel.airspeedMs);
+    if (heat > 0.03f) {
+        ImDrawList *bg = ImGui::GetBackgroundDrawList();
+        float pulse = 0.85f + 0.15f * std::sin(static_cast<float>(tel.simTime) * 14.0f);
+        int alpha = static_cast<int>(std::clamp(heat * pulse * 175.0f, 0.0f, 190.0f));
+        float thick = (12.0f + 26.0f * heat) * g_layout.uiScale;
+        ImU32 heatCol = IM_COL32(255, static_cast<int>(130 - 80 * heat), 24, alpha);
+        bg->AddRect(ImVec2(0, 0), ImVec2(w, h), heatCol, 0.0f, 0, thick);
+    }
+
+    // 2. Step active Mission Director
+    if (g_mission.status == MissionStatus::Active) {
+        bool milestone = StepMission(g_mission, tel);
+        if (milestone) {
+            if (g_mission.status == MissionStatus::Completed) {
+                TriggerHaptic(220, 255);
+            } else if (g_mission.status == MissionStatus::Failed) {
+                TriggerHaptic(300, 255);
+            } else {
+                TriggerHaptic(55, 160);
+            }
+        }
+    }
+
+    // Record score/rank/streak once on mission end
+    if (!g_missionResultRecorded &&
+        (g_mission.status == MissionStatus::Completed || g_mission.status == MissionStatus::Failed)) {
+        g_missionResultRecorded = true;
+        int idx = static_cast<int>(g_mission.id);
+        if (g_mission.status == MissionStatus::Completed && idx > 0 && idx < static_cast<int>(MissionId::Count)) {
+            if (g_mission.result.score > g_bestScore[idx]) {
+                g_bestScore[idx] = g_mission.result.score;
+                g_bestRank[idx] = g_mission.result.rank;
+            }
+            if (g_mission.result.rank == 'S' || g_mission.result.rank == 'A' || g_mission.result.rank == 'B') {
+                g_pilotStreak++;
+            } else {
+                g_pilotStreak = 0;
+            }
+            SaveProgress();
+        } else if (g_mission.status == MissionStatus::Failed) {
+            g_pilotStreak = 0;
+            SaveProgress();
+        }
+    }
+
+    // 3. Compact Telemetry Mini-Strip (ALT | SPD | V/S | FUEL | G) with subtle G/thrust micro-shake
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const float s = g_layout.uiScale;
+    float shake = ComputeShakeIntensity(tel.mainThrottle, tel.dynPressurePa, tel.gForce);
+    float sx = (shake > 0.05f) ? std::sin(static_cast<float>(tel.simTime) * 53.0f) * shake * 3.5f * s : 0.0f;
+    float sy = (shake > 0.05f) ? std::cos(static_cast<float>(tel.simTime) * 67.0f) * shake * 3.5f * s : 0.0f;
+
+    char telBuf[128];
+    if (tel.altitudeM >= 10000.0) {
+        std::snprintf(telBuf, sizeof(telBuf), "ALT %.1f km  |  SPD %.0f m/s  |  V/S %+.0f  |  FUEL %.0f%%  |  %.1fG",
+            tel.altitudeM * 0.001, tel.airspeedMs, tel.verticalSpeedMs, tel.fuelPct, tel.gForce);
+    } else {
+        std::snprintf(telBuf, sizeof(telBuf), "ALT %.0f m  |  SPD %.0f m/s  |  V/S %+.1f  |  FUEL %.0f%%  |  %.1fG",
+            tel.altitudeM, tel.airspeedMs, tel.verticalSpeedMs, tel.fuelPct, tel.gForce);
+    }
+    ImVec2 tsz = ImGui::CalcTextSize(telBuf);
+    float stripW = tsz.x + 24.0f * s;
+    float stripH = tsz.y + 10.0f * s;
+    float stripX = (w - stripW) * 0.5f + sx;
+    float stripY = g_layout.topBtns[0].y + g_layout.topBtns[0].h + 8.0f * s + sy;
+    dl->AddRectFilled(ImVec2(stripX, stripY), ImVec2(stripX + stripW, stripY + stripH), IM_COL32(10, 16, 26, 175), 6.0f * s);
+    dl->AddRect(ImVec2(stripX, stripY), ImVec2(stripX + stripW, stripY + stripH), IM_COL32(75, 130, 195, 130), 6.0f * s, 0, 1.0f);
+    dl->AddText(ImVec2(stripX + 12.0f * s, stripY + 5.0f * s), IM_COL32(225, 240, 255, 240), telBuf);
+
+    // 4. Minimalist Mission Director Objective Card (top-left below top bar)
+    if (g_mission.status == MissionStatus::Active) {
+        const MissionMeta &meta = GetMissionMeta(g_mission.id);
+        float cardW = std::min(w * 0.34f, 360.0f * s);
+        float cardH = 74.0f * s;
+        float cardX = 12.0f * s + sx * 0.5f;
+        float cardY = stripY + sy * 0.5f;
+
+        dl->AddRectFilled(ImVec2(cardX, cardY), ImVec2(cardX + cardW, cardY + cardH), IM_COL32(10, 18, 30, 190), 8.0f * s);
+        dl->AddRect(ImVec2(cardX, cardY), ImVec2(cardX + cardW, cardY + cardH), IM_COL32(56, 189, 248, 210), 8.0f * s, 0, 1.5f);
+
+        char hdr[96];
+        if (meta.timeLimitSec > 0.0f) {
+            float rem = std::max(0.0f, meta.timeLimitSec - static_cast<float>(g_mission.elapsedSec));
+            std::snprintf(hdr, sizeof(hdr), "%s  (%d/%d)  [%.0fs]", meta.title, g_mission.step + 1, g_mission.totalSteps, rem);
+        } else {
+            std::snprintf(hdr, sizeof(hdr), "%s  (%d/%d)", meta.title, g_mission.step + 1, g_mission.totalSteps);
+        }
+        dl->AddText(ImVec2(cardX + 10.0f * s, cardY + 6.0f * s), IM_COL32(125, 211, 252, 245), hdr);
+        dl->AddText(ImVec2(cardX + 10.0f * s, cardY + 24.0f * s), IM_COL32(255, 255, 255, 255), g_mission.objectiveText);
+        dl->AddText(ImVec2(cardX + 10.0f * s, cardY + 42.0f * s), IM_COL32(250, 204, 21, 225), g_mission.hintText);
+
+        // Thin live progress bar at bottom of card
+        float barX = cardX + 10.0f * s;
+        float barY = cardY + cardH - 10.0f * s;
+        float barW = cardW - 20.0f * s;
+        float barH = 5.0f * s;
+        dl->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW, barY + barH), IM_COL32(30, 45, 65, 220), 2.5f * s);
+        dl->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW * std::clamp(g_mission.progress01, 0.0f, 1.0f), barY + barH),
+            IM_COL32(34, 197, 94, 240), 2.5f * s);
+    }
+
+    // 5. Rank S-D Debriefing Modal (1-Tap Retry / Next / Free Flight)
+    if (!g_debriefDismissed &&
+        (g_mission.status == MissionStatus::Completed || g_mission.status == MissionStatus::Failed)) {
+        const MissionMeta &meta = GetMissionMeta(g_mission.id);
+        ImVec2 modSize(std::min(w * 0.78f, 620.0f * s), std::min(h * 0.76f, 340.0f * s));
+        ImGui::SetNextWindowSize(modSize, ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.08f, 0.14f, 0.95f));
+        ImGui::Begin("Mission Debriefing", nullptr,
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar);
+
+        if (g_mission.status == MissionStatus::Completed) {
+            const auto &res = g_mission.result;
+            ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.55f, 1.0f), "MISI SELESAI: %s   |   STREAK: %dx", meta.title, g_pilotStreak);
+            ImGui::Separator();
+            if (ImGui::BeginTable("DebriefTbl", 2, ImGuiTableFlags_SizingStretchSame)) {
+                ImGui::TableNextColumn();
+                ImGui::SetWindowFontScale(2.8f);
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(RankColor(res.rank)), "RANK %c", res.rank);
+                ImGui::SetWindowFontScale(1.0f);
+                ImGui::Text("Skor: %d / 1000  (%d/3 Bintang)", res.score, res.stars);
+                ImGui::Spacing();
+                ImGui::TextUnformatted("Badge:");
+                if (res.badgeMask == 0) ImGui::TextDisabled(" - (Kejar Rank S untuk badge!)");
+                if (res.badgeMask & kBadgeFeatherTouch) ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), " * FEATHER TOUCH (<1 m/s)");
+                if (res.badgeMask & kBadgeDeltaVMiser)  ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.6f, 1.0f), " * DELTA-V MISER (>=35%% fuel)");
+                if (res.badgeMask & kBadgeVelvetAscent) ImGui::TextColored(ImVec4(0.9f, 0.8f, 1.0f, 1.0f), " * VELVET ASCENT (<=3G)");
+                if (res.badgeMask & kBadgeFumesPrayers) ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), " * FUMES & PRAYERS (<5%% fuel)");
+                if (res.badgeMask & kBadgeSpeedDemon)   ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.3f, 1.0f), " * SPEED DEMON");
+
+                ImGui::TableNextColumn();
+                ImGui::Text("Waktu     : %.1f dtk (Par %.0f)", res.elapsedSec, meta.parTimeSec);
+                ImGui::Text("Sisa Fuel : %.1f%%", res.fuelLeftPct);
+                ImGui::Text("Puncak G  : %.1f G", res.maxG);
+                if (res.touchdownVsMs > 0.01f) {
+                    ImGui::Text("Touchdown : %.2f m/s", res.touchdownVsMs);
+                }
+                int idx = static_cast<int>(g_mission.id);
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Rekor Terbaik: Rank %c (%d)", g_bestRank[idx], g_bestScore[idx]);
+                ImGui::EndTable();
+            }
+        } else {
+            ImGui::TextColored(ImVec4(0.95f, 0.32f, 0.28f, 1.0f), "MISI GAGAL: %s", meta.title);
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::TextWrapped("%s", g_mission.failReason);
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        float btnW = (ImGui::GetContentRegionAvail().x - 16.0f) / 3.0f;
+        float btnH = 44.0f * s;
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.82f, 1.0f));
+        if (ImGui::Button("RETRY (1-TAP)", ImVec2(btnW, btnH))) {
+            int curId = static_cast<int>(g_mission.id);
+            StartMission(curId);
+            if (g_pOrbiter) g_pOrbiter->Launch(meta.scenarioPath);
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        int nextId = (static_cast<int>(g_mission.id) % (static_cast<int>(MissionId::Count) - 1)) + 1;
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.13f, 0.60f, 0.36f, 1.0f));
+        if (ImGui::Button("MISI BERIKUTNYA", ImVec2(btnW, btnH))) {
+            StartMission(nextId);
+            if (g_pOrbiter) g_pOrbiter->Launch(GetMissionMeta(static_cast<MissionId>(nextId)).scenarioPath);
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::Button("TERBANG BEBAS", ImVec2(btnW, btnH))) {
+            g_debriefDismissed = true;
+            g_mission.status = MissionStatus::Inactive;
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+    }
+}
 
 void NotifyAudioBackground(bool paused) {
     using BgFn = void (*)(bool);
@@ -1016,6 +1338,38 @@ void RenderOverlay(GUIManager *gui) {
     ImVec2 nub(center.x + g_stickX * radius * 0.75f, center.y + g_stickY * radius * 0.75f);
     dl->AddCircleFilled(nub, radius * 0.24f,
         g_stickActive ? IM_COL32(80, 210, 255, 245) : IM_COL32(165, 192, 224, 195), 28);
+
+    // 6. MVP Fase 1: Mission Director, Telemetry Mini-Strip, Plasma Heat Vignette & Rank S Debriefing
+    RenderMissionAndJuice(v, w, h);
+}
+
+void StartMission(int missionId) {
+    using namespace orbiter_mission;
+    LoadProgressOnce();
+    int clamped = std::clamp(missionId, 0, static_cast<int>(MissionId::Count) - 1);
+    ResetMissionState(g_mission, static_cast<MissionId>(clamped));
+    g_missionResultRecorded = false;
+    g_debriefDismissed = false;
+    g_hasStartPos = false;
+    g_prevThrottle = 0.0;
+    g_prevGround = true;
+}
+
+char GetMissionBestRank(int missionId) {
+    LoadProgressOnce();
+    if (missionId < 0 || missionId >= static_cast<int>(orbiter_mission::MissionId::Count)) return '-';
+    return g_bestRank[missionId];
+}
+
+int GetMissionBestScore(int missionId) {
+    LoadProgressOnce();
+    if (missionId < 0 || missionId >= static_cast<int>(orbiter_mission::MissionId::Count)) return 0;
+    return g_bestScore[missionId];
+}
+
+int GetPilotStreak() {
+    LoadProgressOnce();
+    return g_pilotStreak;
 }
 
 bool ShouldClose() {

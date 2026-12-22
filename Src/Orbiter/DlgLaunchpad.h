@@ -10,6 +10,9 @@ public:
     DlgLaunchpad(const std::string &name);
     void Show() override;
 
+#ifdef __ANDROID__
+    void DrawQuickPlay();
+#endif
     void DrawScenarios();
     void DrawParameters();
     void DrawVisualEffects();

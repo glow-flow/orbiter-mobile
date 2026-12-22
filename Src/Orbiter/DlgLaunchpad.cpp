@@ -8,6 +8,10 @@
 #include "font_awesome_5.h"
 #include "imgui_md.h"
 #include "GUIManager.h"
+#ifdef __ANDROID__
+#include "../../android/src/AndroidTouchUI.h"
+#include "../../android/src/MissionDirectorLogic.hpp"
+#endif
 
 #include <filesystem>
 
@@ -150,6 +154,18 @@ void DlgLaunchpad::DrawExtra() {
 
 void DlgLaunchpad::Show() {
 	if(show) {
+#ifdef __ANDROID__
+        const char *tabs[] = {
+            ICON_FA_ROCKET" Quick Play", ICON_FA_GLOBE" Scenarios", ICON_FA_TOOLS" Parameters", ICON_FA_TACHOMETER_ALT" Visual Effects",
+			ICON_FA_PUZZLE_PIECE" Modules", ICON_FA_DESKTOP" Video", ICON_FA_GAMEPAD" Joystick", ICON_FA_TASKS" Extra",
+			ICON_FA_QUESTION_CIRCLE" About"
+        };
+
+        void (DlgLaunchpad::* func[])() = {
+            &DlgLaunchpad::DrawQuickPlay, &DlgLaunchpad::DrawScenarios, &DlgLaunchpad::DrawParameters, &DlgLaunchpad::DrawVisualEffects, &DlgLaunchpad::DrawModules,
+            &DlgLaunchpad::DrawVideo, &DlgLaunchpad::DrawJoystick, &DlgLaunchpad::DrawExtra, &DlgLaunchpad::DrawAbout
+        };
+#else
         const char *tabs[] = {
             ICON_FA_GLOBE" Scenarios", ICON_FA_TOOLS" Parameters", ICON_FA_TACHOMETER_ALT" Visual Effects",
 			ICON_FA_PUZZLE_PIECE" Modules", ICON_FA_DESKTOP" Video", ICON_FA_GAMEPAD" Joystick", ICON_FA_TASKS" Extra",
@@ -160,6 +176,7 @@ void DlgLaunchpad::Show() {
             &DlgLaunchpad::DrawScenarios, &DlgLaunchpad::DrawParameters, &DlgLaunchpad::DrawVisualEffects, &DlgLaunchpad::DrawModules,
             &DlgLaunchpad::DrawVideo, &DlgLaunchpad::DrawJoystick, &DlgLaunchpad::DrawExtra, &DlgLaunchpad::DrawAbout
         };
+#endif
 
         auto *viewport = ImGui::GetMainViewport();
         ImVec2 s = viewport->Size;
@@ -192,6 +209,84 @@ void DlgLaunchpad::Show() {
     }
 }
 
+#ifdef __ANDROID__
+void DlgLaunchpad::DrawQuickPlay() {
+    using namespace orbiter_mission;
+    const float availW = ImGui::GetContentRegionAvail().x;
+    const int streak = AndroidTouchUI::GetPilotStreak();
+
+    ImGui::Spacing();
+    if (streak > 0) {
+        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.22f, 1.0f),
+            "PILOT STREAK: %dx  |  Pilih misi cepat 2-5 menit atau langsung terbang!", streak);
+    } else {
+        ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f),
+            "Pilih misi cepat 2-5 menit dengan panduan objektif & penilaian Rank S-D!");
+    }
+    ImGui::Spacing();
+
+    // Giant emerald Quick Play CTA
+    const MissionMeta &m1 = GetMissionMeta(MissionId::QuickPlayFirstFlight);
+    char r1 = AndroidTouchUI::GetMissionBestRank(static_cast<int>(MissionId::QuickPlayFirstFlight));
+    int s1  = AndroidTouchUI::GetMissionBestScore(static_cast<int>(MissionId::QuickPlayFirstFlight));
+    char heroLabel[160];
+    if (r1 != '-') {
+        std::snprintf(heroLabel, sizeof(heroLabel),
+            ICON_FA_ROCKET"  QUICK PLAY: %s  [Rank %c | %d]", m1.title, r1, s1);
+    } else {
+        std::snprintf(heroLabel, sizeof(heroLabel),
+            ICON_FA_ROCKET"  QUICK PLAY: %s  (MULAI DI SINI!)", m1.title);
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.58f, 0.34f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.16f, 0.68f, 0.42f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.08f, 0.46f, 0.27f, 1.0f));
+    if (ImGui::Button(heroLabel, ImVec2(availW, 108.0f))) {
+        AndroidTouchUI::StartMission(static_cast<int>(MissionId::QuickPlayFirstFlight));
+        g_pOrbiter->Launch(m1.scenarioPath);
+    }
+    ImGui::PopStyleColor(3);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("TANTANGAN CEPAT (2-5 MENIT):");
+    ImGui::Spacing();
+
+    static constexpr MissionId kChallenges[4] = {
+        MissionId::EmergencyDocking,
+        MissionId::DeadStickLanding,
+        MissionId::LunarHoverHop,
+        MissionId::FuelSaverSprint
+    };
+
+    if (ImGui::BeginTable("QuickChallenges", 2, ImGuiTableFlags_SizingStretchSame)) {
+        for (int i = 0; i < 4; ++i) {
+            ImGui::TableNextColumn();
+            const MissionMeta &cm = GetMissionMeta(kChallenges[i]);
+            char bestR = AndroidTouchUI::GetMissionBestRank(static_cast<int>(kChallenges[i]));
+            int bestS  = AndroidTouchUI::GetMissionBestScore(static_cast<int>(kChallenges[i]));
+            char cardLabel[220];
+            if (bestR != '-') {
+                std::snprintf(cardLabel, sizeof(cardLabel), "%s  [Rank %c | %d]\n%s##m%d",
+                    cm.title, bestR, bestS, cm.subtitle, i);
+            } else {
+                std::snprintf(cardLabel, sizeof(cardLabel), "%s  [BARU]\n%s##m%d",
+                    cm.title, cm.subtitle, i);
+            }
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.23f, 0.36f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.33f, 0.50f, 1.0f));
+            if (ImGui::Button(cardLabel, ImVec2(ImGui::GetContentRegionAvail().x, 94.0f))) {
+                AndroidTouchUI::StartMission(static_cast<int>(kChallenges[i]));
+                g_pOrbiter->Launch(cm.scenarioPath);
+            }
+            ImGui::PopStyleColor(2);
+        }
+        ImGui::EndTable();
+    }
+}
+#endif
+
 void DlgLaunchpad::DrawScenarios() {
     auto pCfg = g_pOrbiter->Cfg();
     ImGuiWindowFlags window_flags = ImGuiWindowFlags_HorizontalScrollbar;
@@ -210,6 +305,9 @@ void DlgLaunchpad::DrawScenarios() {
         bool launchClicked = ImGui::Button(ICON_FA_PLAY_CIRCLE" Launch scenario");
 #endif
         if(launchClicked) {
+#ifdef __ANDROID__
+            AndroidTouchUI::StartMission(0); // Free Flight from classic Scenarios tab
+#endif
             char cbuf[256];
             sprintf(cbuf, "%s", m_SelectedScenario.c_str());
             cbuf[strlen(cbuf)-4]='\0';

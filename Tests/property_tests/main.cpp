@@ -8,6 +8,7 @@
 #include "AudioStatePolicy.hpp"
 #include "TextPathUtils.hpp"
 #include "dds_bcdec.h"
+#include "MissionDirectorLogic.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -291,6 +292,63 @@ int main(int argc, char **argv) {
         }
         std::string out = orbiter_utils::Html2TextSafe(s.c_str());
         if (out.find('\001') != std::string::npos) return false;
+        return true;
+    });
+
+    // 11. MissionDirectorLogic: scoring bounds, rank monotonicity, state machine progression, juice NaN safety
+    pbt::RunProperty("MissionDirector::Score_Rank_StateMachine_Juice_Bounds", cfg, st, [](pbt::Rng &rng, int i) {
+        using namespace orbiter_mission;
+        if (i == 0) {
+            // NaN / Inf safety
+            double nan = std::numeric_limits<double>::quiet_NaN();
+            double inf = std::numeric_limits<double>::infinity();
+            auto rNan = EvaluateMissionScore(MissionId::QuickPlayFirstFlight, nan, nan, nan, nan, false);
+            if (rNan.score < 0 || rNan.score > 1000 || rNan.stars < 1 || rNan.stars > 3) return false;
+            if (ComputeHeatGlowIntensity(nan, inf) != 0.0f) return false;
+            if (ComputeShakeIntensity(nan, inf, nan) < 0.0f || ComputeShakeIntensity(nan, inf, nan) > 1.0f) return false;
+
+            // QuickPlayFirstFlight full progression
+            MissionState ms;
+            ResetMissionState(ms, MissionId::QuickPlayFirstFlight);
+            MissionTelemetry t{};
+            t.simTime = 0.0; t.mainThrottle = 1.0; t.fuelPct = 60.0; t.gForce = 2.0;
+            StepMission(ms, t);
+            if (ms.step != 1) return false;
+            t.simTime = 30.0; t.altitudeM = 600.0; t.airspeedMs = 220.0;
+            StepMission(ms, t);
+            if (ms.step != 2) return false;
+            t.simTime = 90.0; t.altitudeM = 30000.0;
+            StepMission(ms, t);
+            if (ms.step != 3) return false;
+            t.simTime = 160.0; t.altitudeM = 101000.0;
+            StepMission(ms, t);
+            if (ms.status != MissionStatus::Completed || ms.result.rank != 'S') return false;
+
+            // EmergencyDocking timeout -> Failed
+            ResetMissionState(ms, MissionId::EmergencyDocking);
+            t = MissionTelemetry{};
+            t.simTime = 10.0; StepMission(ms, t);
+            t.simTime = 105.0; StepMission(ms, t);
+            if (ms.status != MissionStatus::Failed) return false;
+        }
+
+        // Randomized score & juice bounds
+        int mid = rng.range_int(1, static_cast<int>(MissionId::Count) - 1);
+        double elapsed = rng.range_double(-10.0, 900.0);
+        double fuel = rng.range_double(-20.0, 140.0);
+        double maxG = rng.range_double(-1.0, 15.0);
+        double vtd  = rng.range_double(-10.0, 20.0);
+        bool hard   = rng.chance(0.2);
+
+        auto res = EvaluateMissionScore(static_cast<MissionId>(mid), elapsed, fuel, maxG, vtd, hard);
+        if (res.score < 0 || res.score > 1000) return false;
+        if (res.stars < 1 || res.stars > 3) return false;
+        if (hard && res.rank == 'S') return false; // Hard landing must NEVER earn Rank S
+
+        float heat = ComputeHeatGlowIntensity(rng.range_double(-100.0, 1e6), rng.range_double(-50.0, 10000.0));
+        float shake = ComputeShakeIntensity(rng.range_double(-0.5, 2.0), rng.range_double(-100.0, 1e6), rng.range_double(-2.0, 12.0));
+        if (!std::isfinite(heat) || heat < 0.0f || heat > 1.0f) return false;
+        if (!std::isfinite(shake) || shake < 0.0f || shake > 1.0f) return false;
         return true;
     });
 
