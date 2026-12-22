@@ -1,12 +1,12 @@
 #ifdef __ANDROID__
 
 #include "AndroidTouchUI.h"
+#include <SDL.h>
 #include "GUIManager.h"
 #include "Orbiter.h"
 #include "OrbiterAPI.h"
 #include "VesselAPI.h"
 #include <imgui/imgui.h>
-#include <SDL.h>
 #include <android/log.h>
 #include <algorithm>
 #include <cmath>
