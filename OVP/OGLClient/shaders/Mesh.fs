@@ -71,7 +71,7 @@ void main()
                       lights[i], norm, FragPos, viewDir, u_Material.specular_power);
 
             cDiffLocal += diffuse;
-            if(u_Material.specular_power != 0)
+            if(u_Material.specular_power != 0.0)
                 cSpecLocal += specular;
         }
     }

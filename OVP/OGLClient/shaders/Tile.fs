@@ -26,7 +26,7 @@ void main()
                       lights[i], norm, FragPos, viewDir, u_Material.specular_power);
 
             l+= diffuse;
-            if(u_Material.specular_power!=0)
+            if(u_Material.specular_power!=0.0)
                 l+=specular;
         }
 

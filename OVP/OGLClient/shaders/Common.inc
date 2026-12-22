@@ -13,8 +13,8 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
                 in Light light, in vec3 normal, in vec3 fragPos, in vec3 viewDir, in float spec_power)
 {
     if(light.enabled != 1) {
-        diffuse=vec3(0);
-        specular=vec3(0);
+        diffuse=vec3(0.0);
+        specular=vec3(0.0);
         return;
     }
     vec3 lightDir;
@@ -34,8 +34,8 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
     float diff = clamp(dot(normal, lightDir), 0.0, 1.0);
     // specular shading
     vec3 reflectDir = reflect(-lightDir, normal);
-    float spec = 0;
-    if (spec_power != 0 && diff > 0) {
+    float spec = 0.0;
+    if (spec_power != 0.0 && diff > 0.0) {
         spec = pow(clamp(dot(viewDir, reflectDir), 0.0, 1.0), spec_power);
     }
 
