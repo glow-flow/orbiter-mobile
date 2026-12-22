@@ -4,6 +4,8 @@
 #include <string>
 #ifndef __ANDROID__
 #include <GLFW/glfw3.h>
+#else
+#include "glad.h"
 #endif
 
 class  Shader
