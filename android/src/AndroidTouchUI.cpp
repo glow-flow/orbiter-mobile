@@ -3,6 +3,7 @@
 #include "AndroidTouchUI.h"
 #include "AndroidTouchLogic.hpp"
 #include "MissionDirectorLogic.hpp"
+#include "CareerAndAutopilotLogic.hpp"
 #include <SDL.h>
 #include <jni.h>
 #include "GUIManager.h"
@@ -93,6 +94,7 @@ struct HudLayout {
 
     Rect btnToggle; // HIDE / CTRL
     Rect btnSys;    // SYS drawer toggle
+    Rect btnAuto;   // Smart Autopilot Assist cycle pill (Fase 2)
 
     // Top bar buttons
     static constexpr int TOP_BTN_COUNT = 12;
@@ -126,6 +128,13 @@ bool g_progressLoaded = false;
 int g_bestScore[static_cast<int>(orbiter_mission::MissionId::Count)] = {0};
 char g_bestRank[static_cast<int>(orbiter_mission::MissionId::Count)] = {'-', '-', '-', '-', '-', '-'};
 int g_pilotStreak = 0;
+int g_pilotXp = 0;
+int g_pilotCredits = 0;
+bool g_contractClaimed[orbiter_career::kCareerContractCount] = {false, false, false, false};
+orbiter_career::MissionReward g_lastReward{};
+const char *g_lastContractCleared = nullptr;
+orbiter_career::SmartAssistMode g_smartAssistMode = orbiter_career::SmartAssistMode::Off;
+bool g_smartAssistAppliedPitch = false;
 bool g_missionResultRecorded = false;
 bool g_debriefDismissed = false;
 bool g_hasStartPos = false;
@@ -166,6 +175,20 @@ void LoadProgressOnce() {
         int id = 0, sc = 0;
         char rk = '-';
         if (std::sscanf(line, "streak=%d", &g_pilotStreak) == 1) continue;
+        if (std::sscanf(line, "xp=%d", &g_pilotXp) == 1) {
+            g_pilotXp = std::max(0, g_pilotXp);
+            continue;
+        }
+        if (std::sscanf(line, "credits=%d", &g_pilotCredits) == 1) {
+            g_pilotCredits = std::max(0, g_pilotCredits);
+            continue;
+        }
+        if (std::sscanf(line, "c%d=%d", &id, &sc) == 2) {
+            if (id >= 0 && id < orbiter_career::kCareerContractCount) {
+                g_contractClaimed[id] = (sc != 0);
+            }
+            continue;
+        }
         if (std::sscanf(line, "m%d=%d,%c", &id, &sc, &rk) == 3) {
             if (id >= 0 && id < static_cast<int>(orbiter_mission::MissionId::Count)) {
                 g_bestScore[id] = std::clamp(sc, 0, 1000);
@@ -180,6 +203,11 @@ void SaveProgress() {
     FILE *fp = std::fopen("orbiter_mobile_progress.txt", "w");
     if (!fp) return;
     std::fprintf(fp, "streak=%d\n", g_pilotStreak);
+    std::fprintf(fp, "xp=%d\n", g_pilotXp);
+    std::fprintf(fp, "credits=%d\n", g_pilotCredits);
+    for (int c = 0; c < orbiter_career::kCareerContractCount; ++c) {
+        std::fprintf(fp, "c%d=%d\n", c, g_contractClaimed[c] ? 1 : 0);
+    }
     for (int i = 1; i < static_cast<int>(orbiter_mission::MissionId::Count); ++i) {
         std::fprintf(fp, "m%d=%d,%c\n", i, g_bestScore[i], g_bestRank[i]);
     }
@@ -283,12 +311,14 @@ void RenderMissionAndJuice(VESSEL *v, float w, float h) {
         }
     }
 
-    // Record score/rank/streak once on mission end
+    // Record score/rank/streak + Career XP/Credits/Contracts once on mission end
     if (!g_missionResultRecorded &&
         (g_mission.status == MissionStatus::Completed || g_mission.status == MissionStatus::Failed)) {
         g_missionResultRecorded = true;
+        g_lastContractCleared = nullptr;
         int idx = static_cast<int>(g_mission.id);
         if (g_mission.status == MissionStatus::Completed && idx > 0 && idx < static_cast<int>(MissionId::Count)) {
+            bool firstClear = (g_bestRank[idx] == '-');
             if (g_mission.result.score > g_bestScore[idx]) {
                 g_bestScore[idx] = g_mission.result.score;
                 g_bestRank[idx] = g_mission.result.rank;
@@ -298,11 +328,85 @@ void RenderMissionAndJuice(VESSEL *v, float w, float h) {
             } else {
                 g_pilotStreak = 0;
             }
+            g_lastReward = orbiter_career::ComputeMissionReward(
+                g_mission.result.rank, g_mission.result.score, g_pilotStreak, firstClear);
+            g_pilotXp += g_lastReward.xpEarned;
+            g_pilotCredits += g_lastReward.creditsEarned;
+
+            // Check Career Contracts for bonus XP/Credits
+            for (int c = 0; c < orbiter_career::kCareerContractCount; ++c) {
+                if (g_contractClaimed[c]) continue;
+                const auto &ct = orbiter_career::GetCareerContract(c);
+                if (ct.targetMission == g_mission.id &&
+                    orbiter_career::IsContractUnlocked(c, g_pilotXp - g_lastReward.xpEarned) &&
+                    orbiter_career::IsContractSatisfied(c, g_mission.result.rank)) {
+                    g_contractClaimed[c] = true;
+                    g_pilotXp += ct.bonusXp;
+                    g_pilotCredits += ct.bonusCredits;
+                    g_lastReward.xpEarned += ct.bonusXp;
+                    g_lastReward.creditsEarned += ct.bonusCredits;
+                    g_lastContractCleared = ct.title;
+                }
+            }
             SaveProgress();
         } else if (g_mission.status == MissionStatus::Failed) {
             g_pilotStreak = 0;
+            g_lastReward = orbiter_career::ComputeMissionReward('-', 0, 0, false);
+            g_pilotXp += g_lastReward.xpEarned;
+            g_pilotCredits += g_lastReward.creditsEarned;
             SaveProgress();
         }
+    }
+
+    // 2b. Fase 2: Smart Autopilot Assist (Real-Physics Guidance & Safety Guards)
+    orbiter_career::SmartAssistOutput assistOut{};
+    if (g_smartAssistMode != orbiter_career::SmartAssistMode::Off && !oapiGetPause()) {
+        orbiter_career::SmartAssistInput in{};
+        in.altitudeM = tel.altitudeM;
+        in.airspeedMs = tel.airspeedMs;
+        in.verticalSpeedMs = tel.verticalSpeedMs;
+        in.pitchDeg = tel.pitchDeg;
+        in.dynPressurePa = tel.dynPressurePa;
+        in.gForce = tel.gForce;
+        in.groundContact = tel.groundContact;
+        in.pilotManualStick = g_stickActive || (g_rollCmd != 0);
+
+        assistOut = orbiter_career::ComputeSmartAssist(g_smartAssistMode, in);
+        if (assistOut.wantHLevel && !v->GetNavmodeState(NAVMODE_HLEVEL)) {
+            v->ActivateNavmode(NAVMODE_HLEVEL);
+        }
+        if (assistOut.wantPrograde && !v->GetNavmodeState(NAVMODE_PROGRADE)) {
+            v->ActivateNavmode(NAVMODE_PROGRADE);
+        }
+        if (assistOut.wantKillrot && !v->GetNavmodeState(NAVMODE_KILLROT)) {
+            v->ActivateNavmode(NAVMODE_KILLROT);
+        }
+        if (assistOut.applyPitch) {
+            int attMode = oapiGetAttitudeMode(hv);
+            if (attMode == 0) {
+                v->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, static_cast<double>(assistOut.pitchCmd));
+            } else {
+                v->SetThrusterGroupLevel(THGROUP_ATT_PITCHUP,   assistOut.pitchCmd > 0.0f ? assistOut.pitchCmd : 0.0);
+                v->SetThrusterGroupLevel(THGROUP_ATT_PITCHDOWN, assistOut.pitchCmd < 0.0f ? -assistOut.pitchCmd : 0.0);
+            }
+            g_smartAssistAppliedPitch = true;
+        } else if (g_smartAssistAppliedPitch && !in.pilotManualStick) {
+            v->SetThrusterGroupLevel(THGROUP_ATT_PITCHUP, 0.0);
+            v->SetThrusterGroupLevel(THGROUP_ATT_PITCHDOWN, 0.0);
+            v->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, 0.0);
+            g_smartAssistAppliedPitch = false;
+        }
+        if (assistOut.applyMainThrottle) {
+            v->SetThrusterGroupLevel(THGROUP_MAIN, assistOut.mainThrottle);
+        }
+        if (assistOut.applyHoverThrottle) {
+            v->SetThrusterGroupLevel(THGROUP_HOVER, assistOut.hoverThrottle);
+        }
+    } else if (g_smartAssistAppliedPitch && !g_stickActive) {
+        v->SetThrusterGroupLevel(THGROUP_ATT_PITCHUP, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_PITCHDOWN, 0.0);
+        v->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, 0.0);
+        g_smartAssistAppliedPitch = false;
     }
 
     // 3. Compact Telemetry Mini-Strip (ALT | SPD | V/S | FUEL | G) with subtle G/thrust micro-shake
@@ -328,6 +432,29 @@ void RenderMissionAndJuice(VESSEL *v, float w, float h) {
     dl->AddRectFilled(ImVec2(stripX, stripY), ImVec2(stripX + stripW, stripY + stripH), IM_COL32(10, 16, 26, 175), 6.0f * s);
     dl->AddRect(ImVec2(stripX, stripY), ImVec2(stripX + stripW, stripY + stripH), IM_COL32(75, 130, 195, 130), 6.0f * s, 0, 1.0f);
     dl->AddText(ImVec2(stripX + 12.0f * s, stripY + 5.0f * s), IM_COL32(225, 240, 255, 240), telBuf);
+
+    // 3b. Compact Smart Autopilot Assist Live Guidance Banner (centered right under Telemetry Strip)
+    if (assistOut.active) {
+        char autoBuf[128];
+        if (g_smartAssistMode == orbiter_career::SmartAssistMode::SmartAscent) {
+            std::snprintf(autoBuf, sizeof(autoBuf), "SMART ASCENT  |  Pitch %.0f -> %.0f deg  |  %s",
+                tel.pitchDeg, assistOut.targetPitchDeg, assistOut.maxQGuardActive ? "MAX-Q GUARD" : "FULL THRUST");
+        } else if (g_smartAssistMode == orbiter_career::SmartAssistMode::SoftLanding) {
+            std::snprintf(autoBuf, sizeof(autoBuf), "SOFT LANDING  |  V/S %+.1f -> %+.1f m/s  |  HOVER %.0f%%",
+                tel.verticalSpeedMs, assistOut.targetVsMs, assistOut.hoverThrottle * 100.0);
+        } else {
+            std::snprintf(autoBuf, sizeof(autoBuf), "ORBIT HOLD  |  %s",
+                assistOut.wantPrograde ? "PROGRADE STABILIZED" : "H-LEVEL + KILLROT");
+        }
+        ImVec2 asz = ImGui::CalcTextSize(autoBuf);
+        float aw = asz.x + 20.0f * s;
+        float ah = asz.y + 8.0f * s;
+        float ax = (w - aw) * 0.5f;
+        float ay = stripY + stripH + 5.0f * s;
+        dl->AddRectFilled(ImVec2(ax, ay), ImVec2(ax + aw, ay + ah), IM_COL32(12, 46, 36, 200), 6.0f * s);
+        dl->AddRect(ImVec2(ax, ay), ImVec2(ax + aw, ay + ah), IM_COL32(52, 211, 153, 210), 6.0f * s, 0, 1.2f);
+        dl->AddText(ImVec2(ax + 10.0f * s, ay + 4.0f * s), IM_COL32(167, 243, 208, 255), autoBuf);
+    }
 
     // 4. Minimalist Mission Director Objective Card (top-left below top bar)
     if (g_mission.status == MissionStatus::Active) {
@@ -401,6 +528,13 @@ void RenderMissionAndJuice(VESSEL *v, float w, float h) {
                 int idx = static_cast<int>(g_mission.id);
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Rekor Terbaik: Rank %c (%d)", g_bestRank[idx], g_bestScore[idx]);
+                ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f),
+                    "Hadiah: +%d XP  |  +%d CR  [%s]",
+                    g_lastReward.xpEarned, g_lastReward.creditsEarned,
+                    orbiter_career::GetLicenseTitle(orbiter_career::GetLicenseTier(g_pilotXp)));
+                if (g_lastContractCleared) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f), "KONTRAK SELESAI: %s!", g_lastContractCleared);
+                }
                 ImGui::EndTable();
             }
         } else {
@@ -478,15 +612,17 @@ void ComputeLayout(float w, float h) {
     const float safeB = 22.0f * s;
     const float gap = 6.0f * s;
 
-    // Top-right persistent toggle pills: [SYS] [HIDE/CTRL]
+    // Top-right persistent toggle pills: [AUTO:...] [SYS] [HIDE/CTRL]
     const float pillH = 44.0f * s;
     const float toggleW = 64.0f * s;
     const float sysW = 58.0f * s;
+    const float autoW = 92.0f * s;
     g_layout.btnToggle = {w - safeR - toggleW, safeT, toggleW, pillH};
     g_layout.btnSys    = {g_layout.btnToggle.x - gap - sysW, safeT, sysW, pillH};
+    g_layout.btnAuto   = {g_layout.btnSys.x - gap - autoW, safeT, autoW, pillH};
 
     // Top Flight Bar (12 compact aerospace buttons centered in remaining top width)
-    const float topAvailW = (g_layout.btnSys.x - gap) - safeL;
+    const float topAvailW = (g_layout.btnAuto.x - gap) - safeL;
     const float btnH = 44.0f * s;
     const float weights[HudLayout::TOP_BTN_COUNT] = {
         1.0f, 1.0f, 1.0f, 1.0f, 1.0f, // KILL, PRO, RET, NML, HLVL
@@ -736,6 +872,13 @@ bool HandleHudTap(VESSEL *v, float px, float py) {
     }
     if (g_layout.btnSys.Contains(px, py)) {
         g_sysDrawerOpen = !g_sysDrawerOpen;
+        return true;
+    }
+    if (g_layout.btnAuto.Contains(px, py)) {
+        int nextMode = (static_cast<int>(g_smartAssistMode) + 1) %
+                       static_cast<int>(orbiter_career::SmartAssistMode::Count);
+        g_smartAssistMode = static_cast<orbiter_career::SmartAssistMode>(nextMode);
+        TriggerHaptic(35, 140);
         return true;
     }
 
@@ -1236,7 +1379,9 @@ void RenderOverlay(GUIManager *gui) {
     const ImU32 colBtnAmber  = IM_COL32(210, 140, 28, 230);
     const ImU32 colBtnCyan   = IM_COL32(34, 128, 196, 225);
 
-    // 1. Always-visible Top-Right Pills: [SYS] [HIDE/CTRL]
+    // 1. Always-visible Top-Right Pills: [AUTO:...] [SYS] [HIDE/CTRL]
+    DrawHudButton(dl, g_layout.btnAuto, orbiter_career::GetSmartAssistShortLabel(g_smartAssistMode),
+        (g_smartAssistMode != orbiter_career::SmartAssistMode::Off) ? colBtnActive : colBtnIdle, colPanelLine);
     DrawHudButton(dl, g_layout.btnSys, "SYS",
         g_sysDrawerOpen ? colBtnCyan : colBtnIdle, colPanelLine);
     DrawHudButton(dl, g_layout.btnToggle, g_overlayVisible ? "HIDE" : "CTRL",
@@ -1353,6 +1498,9 @@ void StartMission(int missionId) {
     g_hasStartPos = false;
     g_prevThrottle = 0.0;
     g_prevGround = true;
+    g_lastContractCleared = nullptr;
+    g_smartAssistMode = orbiter_career::SmartAssistMode::Off;
+    g_smartAssistAppliedPitch = false;
 }
 
 char GetMissionBestRank(int missionId) {
@@ -1370,6 +1518,27 @@ int GetMissionBestScore(int missionId) {
 int GetPilotStreak() {
     LoadProgressOnce();
     return g_pilotStreak;
+}
+
+int GetPilotXp() {
+    LoadProgressOnce();
+    return g_pilotXp;
+}
+
+int GetPilotCredits() {
+    LoadProgressOnce();
+    return g_pilotCredits;
+}
+
+int GetPilotLicenseTier() {
+    LoadProgressOnce();
+    return orbiter_career::GetLicenseTier(g_pilotXp);
+}
+
+bool IsContractClaimed(int contractIdx) {
+    LoadProgressOnce();
+    if (contractIdx < 0 || contractIdx >= orbiter_career::kCareerContractCount) return false;
+    return g_contractClaimed[contractIdx];
 }
 
 bool ShouldClose() {

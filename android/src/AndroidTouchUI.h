@@ -18,11 +18,15 @@ bool ShouldClose();
 // Clean up any opened SDL_GameController handles.
 void Shutdown();
 
-// Mission Director & Progression hooks (MVP Fase 1)
+// Mission Director & Progression hooks (MVP Fase 1 & Fase 2 Career)
 void StartMission(int missionId);
 char GetMissionBestRank(int missionId);
 int GetMissionBestScore(int missionId);
 int GetPilotStreak();
+int GetPilotXp();
+int GetPilotCredits();
+int GetPilotLicenseTier();
+bool IsContractClaimed(int contractIdx);
 
 } // namespace AndroidTouchUI
 

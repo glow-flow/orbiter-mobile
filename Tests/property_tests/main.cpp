@@ -9,6 +9,7 @@
 #include "TextPathUtils.hpp"
 #include "dds_bcdec.h"
 #include "MissionDirectorLogic.hpp"
+#include "CareerAndAutopilotLogic.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -349,6 +350,73 @@ int main(int argc, char **argv) {
         float shake = ComputeShakeIntensity(rng.range_double(-0.5, 2.0), rng.range_double(-100.0, 1e6), rng.range_double(-2.0, 12.0));
         if (!std::isfinite(heat) || heat < 0.0f || heat > 1.0f) return false;
         if (!std::isfinite(shake) || shake < 0.0f || shake > 1.0f) return false;
+        return true;
+    });
+
+    // 12. Career Mode, Pilot License Progression & Smart Autopilot Assist bounds (Fase 2)
+    pbt::check("CareerAndAutopilot::License_Rewards_SmartAssist_Bounds", cfg, st, [&](pbt::Rng &rng) {
+        using namespace orbiter_career;
+
+        // Deterministic invariants on first iteration
+        if (st.totalCases == 11 * cfg.iterations) {
+            if (GetLicenseTier(-500) != 0 || GetLicenseTier(0) != 0) return false;
+            if (GetLicenseTier(350) != 1 || GetLicenseTier(900) != 2) return false;
+            if (GetLicenseTier(1800) != 3 || GetLicenseTier(3000) != 4) return false;
+            if (!IsContractUnlocked(0, 0) || IsContractUnlocked(1, 0)) return false;
+            if (!IsContractUnlocked(1, 350) || !IsContractSatisfied(0, 'S')) return false;
+            if (IsContractSatisfied(2, 'C')) return false;
+
+            // SoftLanding MUST cut hover to 0.0 on groundContact (zero bounce)
+            SmartAssistInput gnd{};
+            gnd.altitudeM = 0.0;
+            gnd.verticalSpeedMs = -2.0;
+            gnd.groundContact = true;
+            auto gndOut = ComputeSmartAssist(SmartAssistMode::SoftLanding, gnd);
+            if (!gndOut.applyHoverThrottle || gndOut.hoverThrottle != 0.0) return false;
+
+            // NaN / Inf resilience
+            SmartAssistInput bad{};
+            bad.altitudeM = std::numeric_limits<double>::quiet_NaN();
+            bad.verticalSpeedMs = std::numeric_limits<double>::infinity();
+            bad.pitchDeg = -std::numeric_limits<double>::infinity();
+            bad.dynPressurePa = std::numeric_limits<double>::quiet_NaN();
+            bad.gForce = std::numeric_limits<double>::quiet_NaN();
+            auto badOut = ComputeSmartAssist(SmartAssistMode::SmartAscent, bad);
+            if (!std::isfinite(badOut.pitchCmd) || !std::isfinite(badOut.mainThrottle)) return false;
+        }
+
+        // Randomized license monotonicity & reward bounds
+        int xpA = rng.range_int(-100, 5000);
+        int xpB = xpA + rng.range_int(0, 2000);
+        int tA = GetLicenseTier(xpA);
+        int tB = GetLicenseTier(xpB);
+        if (tA < 0 || tA >= kLicenseTierCount || tB < tA) return false;
+        float prog = GetLicenseProgress01(xpA);
+        if (!std::isfinite(prog) || prog < 0.0f || prog > 1.0f) return false;
+
+        static constexpr char kRanks[6] = {'-', 'D', 'C', 'B', 'A', 'S'};
+        char rk = kRanks[rng.range_int(0, 5)];
+        auto rw = ComputeMissionReward(rk, rng.range_int(-50, 1500), rng.range_int(-2, 30), rng.range_double(0.0, 1.0) < 0.3);
+        if (rw.xpEarned < 25 || rw.xpEarned > 1000) return false;
+        if (rw.creditsEarned < 10 || rw.creditsEarned > 2000) return false;
+
+        // Randomized Smart Assist output bounds
+        SmartAssistInput in{};
+        in.altitudeM = rng.range_double(-500.0, 250000.0);
+        in.airspeedMs = rng.range_double(-50.0, 9000.0);
+        in.verticalSpeedMs = rng.range_double(-300.0, 300.0);
+        in.pitchDeg = rng.range_double(-120.0, 120.0);
+        in.dynPressurePa = rng.range_double(-100.0, 120000.0);
+        in.gForce = rng.range_double(-2.0, 12.0);
+        in.groundContact = (rng.range_double(0.0, 1.0) < 0.15);
+        in.pilotManualStick = (rng.range_double(0.0, 1.0) < 0.25);
+
+        int modeInt = rng.range_int(0, static_cast<int>(SmartAssistMode::Count) - 1);
+        auto out = ComputeSmartAssist(static_cast<SmartAssistMode>(modeInt), in);
+        if (!std::isfinite(out.pitchCmd) || out.pitchCmd < -0.65f || out.pitchCmd > 0.65f) return false;
+        if (!std::isfinite(out.mainThrottle) || out.mainThrottle < 0.0 || out.mainThrottle > 1.0) return false;
+        if (!std::isfinite(out.hoverThrottle) || out.hoverThrottle < 0.0 || out.hoverThrottle > 1.0) return false;
+        if (in.pilotManualStick && out.applyPitch) return false;
         return true;
     });
 

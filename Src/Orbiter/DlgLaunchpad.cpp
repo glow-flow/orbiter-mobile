@@ -11,6 +11,7 @@
 #ifdef __ANDROID__
 #include "../../android/src/AndroidTouchUI.h"
 #include "../../android/src/MissionDirectorLogic.hpp"
+#include "../../android/src/CareerAndAutopilotLogic.hpp"
 #endif
 
 #include <filesystem>
@@ -156,13 +157,13 @@ void DlgLaunchpad::Show() {
 	if(show) {
 #ifdef __ANDROID__
         const char *tabs[] = {
-            ICON_FA_ROCKET" Quick Play", ICON_FA_GLOBE" Scenarios", ICON_FA_TOOLS" Parameters", ICON_FA_TACHOMETER_ALT" Visual Effects",
+            ICON_FA_ROCKET" Quick Play", ICON_FA_USER_ASTRONAUT" Career", ICON_FA_GLOBE" Scenarios", ICON_FA_TOOLS" Parameters", ICON_FA_TACHOMETER_ALT" Visual Effects",
 			ICON_FA_PUZZLE_PIECE" Modules", ICON_FA_DESKTOP" Video", ICON_FA_GAMEPAD" Joystick", ICON_FA_TASKS" Extra",
 			ICON_FA_QUESTION_CIRCLE" About"
         };
 
         void (DlgLaunchpad::* func[])() = {
-            &DlgLaunchpad::DrawQuickPlay, &DlgLaunchpad::DrawScenarios, &DlgLaunchpad::DrawParameters, &DlgLaunchpad::DrawVisualEffects, &DlgLaunchpad::DrawModules,
+            &DlgLaunchpad::DrawQuickPlay, &DlgLaunchpad::DrawCareer, &DlgLaunchpad::DrawScenarios, &DlgLaunchpad::DrawParameters, &DlgLaunchpad::DrawVisualEffects, &DlgLaunchpad::DrawModules,
             &DlgLaunchpad::DrawVideo, &DlgLaunchpad::DrawJoystick, &DlgLaunchpad::DrawExtra, &DlgLaunchpad::DrawAbout
         };
 #else
@@ -279,6 +280,78 @@ void DlgLaunchpad::DrawQuickPlay() {
             if (ImGui::Button(cardLabel, ImVec2(ImGui::GetContentRegionAvail().x, 94.0f))) {
                 AndroidTouchUI::StartMission(static_cast<int>(kChallenges[i]));
                 g_pOrbiter->Launch(cm.scenarioPath);
+            }
+            ImGui::PopStyleColor(2);
+        }
+        ImGui::EndTable();
+    }
+}
+
+void DlgLaunchpad::DrawCareer() {
+    using namespace orbiter_career;
+    using namespace orbiter_mission;
+
+    const int xp = AndroidTouchUI::GetPilotXp();
+    const int credits = AndroidTouchUI::GetPilotCredits();
+    const int tier = AndroidTouchUI::GetPilotLicenseTier();
+    const int streak = AndroidTouchUI::GetPilotStreak();
+    const char *licenseTitle = GetLicenseTitle(tier);
+    const int nextXp = GetNextLicenseXp(tier);
+    const float prog = GetLicenseProgress01(xp);
+
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f),
+        "LISENSI PILOT: [%s]   |   XP: %d / %d   |   CREDITS: %d CR   |   STREAK: %dx",
+        licenseTitle, xp, nextXp, credits, streak);
+
+    char progBuf[96];
+    if (tier >= kLicenseTierCount - 1) {
+        std::snprintf(progBuf, sizeof(progBuf), "MAX LICENSE: %s (%d XP)", licenseTitle, xp);
+    } else {
+        std::snprintf(progBuf, sizeof(progBuf), "Menuju %s (%d / %d XP)", GetLicenseTitle(tier + 1), xp, nextXp);
+    }
+    ImGui::ProgressBar(prog, ImVec2(ImGui::GetContentRegionAvail().x, 26.0f), progBuf);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("KONTRAK KARIER BERTINGKAT (Selesaikan untuk Bonus XP & Credits):");
+    ImGui::Spacing();
+
+    if (ImGui::BeginTable("CareerContracts", 2, ImGuiTableFlags_SizingStretchSame)) {
+        for (int i = 0; i < kCareerContractCount; ++i) {
+            ImGui::TableNextColumn();
+            const CareerContract &c = GetCareerContract(i);
+            const bool unlocked = IsContractUnlocked(i, xp);
+            const bool claimed = AndroidTouchUI::IsContractClaimed(i);
+            const MissionMeta &mm = GetMissionMeta(c.targetMission);
+
+            char cardLabel[260];
+            if (claimed) {
+                std::snprintf(cardLabel, sizeof(cardLabel),
+                    "%s  [SELESAI]\n%s\nHadiah: +%d XP | +%d CR##cc%d",
+                    c.title, c.brief, c.bonusXp, c.bonusCredits, i);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.44f, 0.28f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.54f, 0.35f, 1.0f));
+            } else if (unlocked) {
+                std::snprintf(cardLabel, sizeof(cardLabel),
+                    "%s  [TERSEDIA]\n%s\nHadiah: +%d XP | +%d CR##cc%d",
+                    c.title, c.brief, c.bonusXp, c.bonusCredits, i);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.30f, 0.52f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.40f, 0.68f, 1.0f));
+            } else {
+                std::snprintf(cardLabel, sizeof(cardLabel),
+                    "%s  [TERKUNCI: %s]\n%s\nHadiah: +%d XP | +%d CR##cc%d",
+                    c.title, GetLicenseTitle(c.requiredLicenseTier), c.brief, c.bonusXp, c.bonusCredits, i);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.22f, 0.27f, 0.85f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.26f, 0.32f, 0.85f));
+            }
+
+            if (ImGui::Button(cardLabel, ImVec2(ImGui::GetContentRegionAvail().x, 112.0f))) {
+                if (unlocked) {
+                    AndroidTouchUI::StartMission(static_cast<int>(c.targetMission));
+                    g_pOrbiter->Launch(mm.scenarioPath);
+                }
             }
             ImGui::PopStyleColor(2);
         }

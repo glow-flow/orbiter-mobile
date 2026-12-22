@@ -12,6 +12,7 @@ public:
 
 #ifdef __ANDROID__
     void DrawQuickPlay();
+    void DrawCareer();
 #endif
     void DrawScenarios();
     void DrawParameters();
