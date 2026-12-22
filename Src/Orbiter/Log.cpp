@@ -9,12 +9,19 @@
 #include "Orbiter.h"
 #include <unistd.h>
 #include <stdarg.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 using namespace std;
 
 extern char DBG_MSG[256];
 extern TimeData td;
 
+#ifdef __ANDROID__
+char logname[256] = "Orbiter.log";
+#else
 char logname[256] = "/tmp/Orbiter.log";
+#endif
 char logs[256] = "";
 bool finelog = false;
 
@@ -48,20 +55,23 @@ void LogOut (const char *msg, ...)
 void LogOutVA(const char *format, va_list ap)
 {
 	extern TimeData td;
-	char pwd[256];
-	getcwd(pwd,256);
-	FILE *f = fopen(logname, "a+t");
-	if(f==NULL) {
-		fprintf(stderr,"LogOutVA f==NULL %s\n",pwd);
-		exit(-1);
-		return;
+	va_list ap_copy;
+	va_copy(ap_copy, ap);
+	vsnprintf(logs, sizeof(logs), format, ap_copy);
+	va_end(ap_copy);
+
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_INFO, "Orbiter", "%010.3f: %s", td.SysT0, logs);
+#endif
+
+	FILE *f = fopen(logname, "a");
+	if (f != NULL) {
+		fprintf(f, "%010.3f: %s\n", td.SysT0, logs);
+		fclose(f);
+	} else {
+		fprintf(stderr, "LogOutVA: failed to open %s: %s\n", logname, logs);
 	}
-	fprintf(f, "%010.3f: ", td.SysT0);
-	vfprintf(f, format, ap);
-	fputc('\n', f);
-	fclose(f);
 	if (logOut) {
-		vsnprintf(logs, 255, format, ap);
 		(*logOut)(logs);
 	}
 }
@@ -69,18 +79,9 @@ void LogOutVA(const char *format, va_list ap)
 void LogOutFine (const char *msg, ...)
 {
 	if (finelog) {
-		extern TimeData td;
 		va_list ap;
 		va_start (ap, msg);
-		FILE *f = fopen (logname, "a+t");
-		fprintf (f, "%010.3f: ", td.SysT0);
-		vfprintf (f, msg, ap);
-		fputc ('\n', f);
-		fclose (f);
-		if (logOut) {
-			vsnprintf (logs, 255, msg, ap);
-			(*logOut)(logs);
-		}
+		LogOutVA(msg, ap);
 		va_end (ap);
 	}
 }
@@ -149,14 +150,23 @@ void LogOut_Obsolete (const char *func, const char *msg)
 void LogOut_Warning (const char *func, const char *file, int line, const char *msg, ...)
 {
 	va_list ap;
-	FILE *f = fopen (logname, "a+t");
-	fputs ("--------------------------- WARNING: --------------------------\n>>> ", f);
-	va_start (ap,msg);
-	vfprintf (f, msg, ap);
+	char warnbuf[512];
+	va_start (ap, msg);
+	vsnprintf(warnbuf, sizeof(warnbuf), msg, ap);
 	va_end(ap);
-	fprintf (f, "\n>>> [%s | %s | %d]\n", func, file, line);
-	fputs ("---------------------------------------------------------------\n", f);
-	fclose (f);
+
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_WARN, "Orbiter", "WARNING: %s [%s | %s | %d]", warnbuf, func, file, line);
+#endif
+
+	FILE *f = fopen (logname, "a");
+	if (f != NULL) {
+		fputs ("--------------------------- WARNING: --------------------------\n>>> ", f);
+		fputs (warnbuf, f);
+		fprintf (f, "\n>>> [%s | %s | %d]\n", func, file, line);
+		fputs ("---------------------------------------------------------------\n", f);
+		fclose (f);
+	}
 }
 
 void tracenew (char *fname, int line)

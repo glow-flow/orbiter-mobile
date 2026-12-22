@@ -1,0 +1,53 @@
+name: Android arm64-v8a Build
+
+on:
+  push:
+    branches: [ android-port, main ]
+  pull_request:
+    branches: [ android-port, main ]
+  workflow_dispatch:
+
+jobs:
+  android-arm64-configure:
+    name: Android NDK r27c (arm64-v8a)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ninja and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake
+
+      - name: Setup Android NDK r27c
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+
+      - name: Configure Android arm64-v8a preset
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          cmake --preset android-arm64-release
+
+      - name: Build Stage 2 Android foundation targets
+        run: |
+          cmake --build build/android-arm64-release --target lua imgui imgui-knobs -j$(nproc)
+
+  linux-baseline:
+    name: Linux x64 Baseline Configure Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux baseline dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake libglfw3-dev libfreetype-dev libopenal-dev libsndfile1-dev libfontconfig1-dev libglm-dev libx11-dev
+
+      - name: Configure Linux x64 baseline
+        run: |
+          cmake --preset linux-x64-release -DORBITER_COPY_DATA=OFF

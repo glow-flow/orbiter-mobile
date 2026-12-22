@@ -33,7 +33,16 @@ set_property(GLOBAL PROPERTY JOB_POOLS latex=1 soffice=1)
 # Group projects in VS
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-if(CMAKE_SIZEOF_VOID_P EQUAL 8) # 64-bit build?
+option(ORBITER_ANDROID "Build Orbiter for Android arm64-v8a" OFF)
+option(ORBITER_COPY_DATA "Copy Orbiter data assets into build directory" ON)
+option(ORBITER_BUILD_UTILS "Build desktop utility tools" ON)
+option(ORBITER_BUILD_ADDONS "Build desktop addon modules" ON)
+
+if(ANDROID OR ORBITER_ANDROID)
+	set(BUILD64 1)
+	set(ARCH "arm64")
+	set(PLATFORM_STRING "android-arm64")
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8) # 64-bit build?
 	set(BUILD64 1)
 	set(ARCH "x64")
 	set(PLATFORM_STRING "x64")
@@ -100,10 +109,12 @@ set(ORBITER_TOOL_MESHC "$<TARGET_FILE:meshc>")
 set(LUA_EXE "${LUA_DIR}$<TARGET_FILE:lua>")
 set(ldoc ${LUA_EXE} ${LUA_DIR}/packages/LDoc/ldoc.lua)
 
-find_package(HTMLHelp)
-find_package(Doxygen)
-find_package(LATEX)		
-find_package(glfw3 3.3 REQUIRED)
+if(NOT ANDROID AND NOT ORBITER_ANDROID)
+	find_package(HTMLHelp)
+	find_package(Doxygen)
+	find_package(LATEX)
+	find_package(glfw3 3.3 REQUIRED)
+endif()
 
 
 # ImGui
@@ -214,9 +225,12 @@ if(MSVC)
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /NODEFAULTLIB:\"LIBCMTD\"")
 endif()
 #set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
-set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -fno-gnu-unique")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -fno-gnu-unique")
+endif()
 
 # Copy data and binary assets from source to binary tree to provide a working Orbiter environment
+if(ORBITER_COPY_DATA AND NOT ANDROID)
 add_custom_target(CopyData ALL
 	COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/Orbitersdk/include
 	COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/BinAssets/ ${CMAKE_BINARY_DIR}
@@ -254,6 +268,7 @@ set_target_properties(CopyData
 	PROPERTIES
 	FOLDER Data
 )
+endif()
 
 # =====================================================================================
 # work around Html Help compiler bug returning error code
@@ -508,13 +523,19 @@ INSTALL(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
 add_subdirectory(Extern/lua-5.1.5)
 #set(ZLIB_COMPAT ON)
 #add_subdirectory(Extern/zlib-ng)
-add_subdirectory(Src)
-add_subdirectory(Utils)
-add_subdirectory(Orbitersdk)
-add_subdirectory(OVP)
-add_subdirectory(Sound)
-#add_subdirectory(Html)
-add_subdirectory(Addons)
+if(NOT ANDROID AND NOT ORBITER_ANDROID)
+	add_subdirectory(Src)
+	if(ORBITER_BUILD_UTILS)
+		add_subdirectory(Utils)
+	endif()
+	add_subdirectory(Orbitersdk)
+	add_subdirectory(OVP)
+	add_subdirectory(Sound)
+	#add_subdirectory(Html)
+	if(ORBITER_BUILD_ADDONS)
+		add_subdirectory(Addons)
+	endif()
+endif()
 
 if(ORBITER_MAKE_DOC)
 	add_subdirectory(Doc)
