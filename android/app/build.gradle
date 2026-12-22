@@ -10,8 +10,8 @@ android {
         applicationId 'com.orbiter.mobile'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.8.0-android'
+        versionCode 2
+        versionName '0.8.3-wave4'
 
         ndk {
             abiFilters 'arm64-v8a'
@@ -20,7 +20,10 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            signingConfig signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
             debuggable true

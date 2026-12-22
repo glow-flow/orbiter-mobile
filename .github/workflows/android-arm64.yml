@@ -19,10 +19,10 @@ jobs:
         run: |
           git submodule update --init --depth 1 Extern OVP
 
-      - name: Install Ninja, CMake, glslangValidator and libglm-dev
+      - name: Install Ninja, CMake, glslangValidator, ffmpeg and libglm-dev
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake file glslang-tools python3 libglm-dev
+          sudo apt-get install -y ninja-build cmake file glslang-tools python3 libglm-dev ffmpeg
 
       - name: Validate all 32 OGLClient shaders as GLSL ES 3.00
         run: |
@@ -66,7 +66,7 @@ jobs:
         run: |
           find build/android-arm64-release -name "*.so" -exec file {} \;
 
-      - name: Stage stripped ARM64 .so libraries, SDL2 Java sources & Orbiter assets
+      - name: Stage stripped ARM64 .so libraries, SDL2 Java sources & Scenario A slim Orbiter assets
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
@@ -74,6 +74,7 @@ jobs:
           ASSETS="android/app/src/main/assets/orbiter"
           SDLJAVA="android/app/src/main/java/org/libsdl/app"
           STRIP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          rm -rf "$JNILIBS" "$ASSETS"
           mkdir -p "$JNILIBS" "$ASSETS" "$SDLJAVA"
 
           # Copy and strip all built ARM64 shared libraries
@@ -82,7 +83,7 @@ jobs:
             build/android-arm64-release/Src/Orbiter/libOrbiter.so \
             build/android-arm64-release/Src/Orbiter/libmain.so \
             build/android-arm64-release/OVP/OGLClient/libOGLClient.so \
-            build/android-arm64-release/Sound/XRSound/XRSound/src/libXRSound.so \
+            build/android-arm64-release/Modules/Plugin/libXRSound.so \
             build/android-arm64-release/Src/Vessel/DeltaGlider/libDeltaGlider.so \
             build/android-arm64-release/Src/Vessel/ShuttlePB/libShuttlePB.so \
             build/android-arm64-release/Src/Celbody/Vsop87/libVsop87.so \
@@ -96,28 +97,108 @@ jobs:
           # Copy matching SDL2 2.30.10 Android Java classes
           cp -r build/android-arm64-release/_deps/sdl2-src/android-project/app/src/main/java/org/libsdl/app/*.java "$SDLJAVA/"
 
-          # Stage compact Orbiter runtime assets (shaders, configs, scenarios, meshes, textures, audio, images)
-          mkdir -p "$ASSETS/Modules/OGLClient" "$ASSETS/Shaders" "$ASSETS/Config" "$ASSETS/Scenarios" "$ASSETS/Meshes" "$ASSETS/Script" "$ASSETS/Textures" "$ASSETS/Sound" "$ASSETS/Images"
-          cp -r OVP/OGLClient/shaders/* "$ASSETS/Modules/OGLClient/"
-          if [ -d Config ]; then cp -r Config/* "$ASSETS/Config/"; fi
-          if [ -d Scenarios ]; then cp -r Scenarios/* "$ASSETS/Scenarios/"; fi
-          if [ -d Textures ]; then cp -r Textures/* "$ASSETS/Textures/"; fi
-          if [ -d Sound ]; then rsync -a --include='*/' --include='*.wav' --include='*.ogg' --include='*.mp3' --include='*.flac' --include='*.cfg' --exclude='*' Sound/ "$ASSETS/Sound/"; fi
-          if [ -d Images ]; then cp -r Images/* "$ASSETS/Images/"; fi
-          if [ -d build/android-arm64-release/Config ]; then cp -r build/android-arm64-release/Config/* "$ASSETS/Config/"; fi
-          if [ -d build/android-arm64-release/Meshes ]; then cp -r build/android-arm64-release/Meshes/* "$ASSETS/Meshes/"; fi
-          if [ -d build/android-arm64-release/Script ]; then cp -r build/android-arm64-release/Script/* "$ASSETS/Script/"; fi
-          if [ -d build/android-arm64-release/Textures ]; then cp -r build/android-arm64-release/Textures/* "$ASSETS/Textures/"; fi
-          if [ -d build/android-arm64-release/Sound ]; then cp -r build/android-arm64-release/Sound/* "$ASSETS/Sound/"; fi
-          if [ -f Sound/XRSound/XRSound/assets/XRSound.cfg ]; then cp Sound/XRSound/XRSound/assets/XRSound.cfg "$ASSETS/XRSound.cfg"; fi
-          if [ -f XRSound.cfg ]; then cp XRSound.cfg "$ASSETS/XRSound.cfg"; fi
+          # Stage Scenario A slim Orbiter runtime assets (strict allowlists, zero build-tree Sound dump)
+          mkdir -p "$ASSETS/Modules/OGLClient" "$ASSETS/Config" "$ASSETS/Scenarios" \
+                   "$ASSETS/Meshes" "$ASSETS/Script" "$ASSETS/Textures" \
+                   "$ASSETS/XRSound" "$ASSETS/Images"
+
+          # Shaders (GLSL ES 3.00)
+          rsync -am --include='*.vs' --include='*.fs' --include='*.inc' --exclude='*' \
+            OVP/OGLClient/shaders/ "$ASSETS/Modules/OGLClient/"
+
+          # Configs & Scenarios (filter gamecontrollerdb.txt to Android entries only)
+          if [ -d Config ]; then
+            rsync -am --include='*/' --include='*.cfg' --include='*.txt' --exclude='*' \
+              Config/ "$ASSETS/Config/"
+            if [ -f Config/gamecontrollerdb.txt ]; then
+              awk '/^#/ || /platform:Android/' Config/gamecontrollerdb.txt > "$ASSETS/Config/gamecontrollerdb.txt"
+            fi
+          fi
+          if [ -d Scenarios ]; then
+            rsync -am --include='*/' --include='*.scn' --exclude='*' \
+              Scenarios/ "$ASSETS/Scenarios/"
+          fi
+
+          # Textures: exclude csphere/ (119 MB), distant-planet *.tex (33 MB), non-Earth/Moon *M.bmp, alt cockpit colors, .bat
+          if [ -d Textures ]; then
+            rsync -am \
+              --exclude='csphere/' \
+              --exclude='*.tex' \
+              --exclude='*.bat' \
+              --exclude='Glasspit_blue.dds' --exclude='Glasspit_red.dds' --exclude='Glasspit_yellow.dds' \
+              --exclude='hud_blue.dds' --exclude='hud_red.dds' --exclude='hud_yellow.dds' \
+              --include='*/' \
+              --include='EarthM.bmp' --include='MoonM.bmp' \
+              --exclude='*M.bmp' --exclude='*M.BMP' \
+              --include='*.dds' --include='*.bmp' \
+              --exclude='*' \
+              Textures/ "$ASSETS/Textures/"
+          fi
+
+          # Images (thumbnails)
+          if [ -d Images ]; then
+            rsync -am --include='*/' --include='*.bmp' --include='*.png' --exclude='*' \
+              Images/ "$ASSETS/Images/"
+          fi
+
+          # XRSound: stage directly from source assets and transcode WAV/OGG -> MP3 (native miniaudio dr_mp3)
+          if [ -d Sound/XRSound/XRSound/assets/XRSound ]; then
+            rsync -am --include='*/' --include='*.wav' --include='*.ogg' --include='*.mp3' --include='*.cfg' --exclude='*' \
+              Sound/XRSound/XRSound/assets/XRSound/ "$ASSETS/XRSound/"
+            find "$ASSETS/XRSound" -type f \( -iname '*.wav' -o -iname '*.ogg' \) -print0 | \
+              xargs -0 -P "$(nproc)" -I {} bash -c '
+                src="$1"
+                dst="${src%.*}.mp3"
+                case "$src" in
+                  */Music/*) ffmpeg -nostdin -loglevel error -y -i "$src" -ac 2 -b:a 96k "$dst" ;;
+                  *)         ffmpeg -nostdin -loglevel error -y -i "$src" -ac 1 -ar 22050 -b:a 48k "$dst" ;;
+                esac
+                rm -f "$src"
+              ' _ {}
+            if [ -f "$ASSETS/XRSound/XRSound.cfg" ]; then
+              sed -i -E 's/\.(wav|ogg)\b/.mp3/gi' "$ASSETS/XRSound/XRSound.cfg"
+              cp "$ASSETS/XRSound/XRSound.cfg" "$ASSETS/XRSound.cfg"
+            fi
+          fi
+
+          # Target-generated runtime data only (NEVER copy build/android-arm64-release/Sound/)
+          for d in Config Meshes Script Textures; do
+            if [ -d "build/android-arm64-release/$d" ]; then
+              rsync -am --include='*/' \
+                --exclude='Skins/**' \
+                --exclude='KLC39B_orig.msh' \
+                --include='*.cfg' --include='*.dat' --include='*.msh' \
+                --include='*.lua' --include='*.dds' --include='*.tex' --include='*.bmp' \
+                --exclude='*' \
+                "build/android-arm64-release/$d/" "$ASSETS/$d/"
+            fi
+          done
+          rm -f "$ASSETS/Meshes/KLC39B_orig.msh"
+
           # Remove empty directories so AssetManager never hits an empty leaf dir
           find "$ASSETS" -type d -empty -delete
+
+          # Fail CI immediately on stray binaries or build artifacts inside assets/
+          STRAY=$(find "$ASSETS" -type f \( -name '*.so' -o -name '*.o' -o -name '*.a' -o -name '*.dll' -o -name '*.bat' -o -name '*.cmake' -o -name '*.psd' -o -name '*.pdf' -o -name '*.docx' \))
+          if [ -n "$STRAY" ]; then
+            echo "::error::Stray non-runtime files found in assets/:"
+            echo "$STRAY"
+            exit 1
+          fi
+
           # Fail CI if mandatory boot assets are missing
           test -f "$ASSETS/Modules/OGLClient/Mesh.vs"
           test -f "$ASSETS/Config/Sol.cfg"
+          test -f "$ASSETS/XRSound.cfg"
+
+          # Automated CI Size Budget Check
+          ASSETS_MB=$(du -sm "$ASSETS" | cut -f1)
+          JNILIBS_MB=$(du -sm "$JNILIBS" | cut -f1)
+          echo "Staged size: jniLibs=${JNILIBS_MB}MB, assets=${ASSETS_MB}MB"
           ls -lh "$JNILIBS"
           du -sh "$JNILIBS" "$ASSETS" "$ASSETS"/* 2>/dev/null | sort -hr || true
+          test "$ASSETS_MB" -le 65 || { echo "::error::assets/ exceeded 65MB budget (${ASSETS_MB}MB)"; exit 1; }
+          test "$JNILIBS_MB" -le 15 || { echo "::error::jniLibs/ exceeded 15MB budget (${JNILIBS_MB}MB)"; exit 1; }
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -131,17 +212,17 @@ jobs:
           gradle-version: '8.9'
           validate-wrappers: false
 
-      - name: Build Android arm64-v8a Debug APK
+      - name: Build Android arm64-v8a Release APK (R8 + Resource Shrinking)
         run: |
-          gradle -p android assembleDebug --no-daemon
-          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
-          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep '\.so$'
+          gradle -p android assembleRelease --no-daemon
+          ls -lh android/app/build/outputs/apk/release/app-release.apk
+          unzip -l android/app/build/outputs/apk/release/app-release.apk | grep '\.so$'
 
       - name: Upload Orbiter Mobile APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: orbiter-mobile-arm64-v8a-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
   linux-baseline:

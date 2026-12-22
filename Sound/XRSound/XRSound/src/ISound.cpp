@@ -8,6 +8,7 @@
 #include <vector>
 #include <cstring>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #ifdef __ANDROID__
@@ -20,6 +21,26 @@
 namespace {
 std::mutex g_enginesMutex;
 std::vector<std::weak_ptr<AndroidAudioEngineState>> g_activeEngines;
+
+// Transparently resolve .wav/.ogg paths to compressed .mp3 equivalents when packaged for mobile.
+std::string ResolveAudioPath(const char *soundFileName) {
+    if (!soundFileName || soundFileName[0] == '\0') return {};
+    if (access(soundFileName, R_OK) == 0) return std::string(soundFileName);
+    std::string path(soundFileName);
+    auto dot = path.rfind('.');
+    if (dot != std::string::npos) {
+        std::string ext = path.substr(dot);
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".wav" || ext == ".ogg") {
+            std::string mp3Path = path.substr(0, dot) + ".mp3";
+            if (access(mp3Path.c_str(), R_OK) == 0) {
+                return mp3Path;
+            }
+        }
+    }
+    return path;
+}
 } // namespace
 
 extern "C" void orbiter_xrsound_set_background_paused(bool paused) {
@@ -177,7 +198,8 @@ unsigned int ISoundEngine::preload(const char *soundFileName) {
     if (!soundFileName || soundFileName[0] == '\0') {
         return 0;
     }
-    return (access(soundFileName, R_OK) == 0) ? 1u : 0u;
+    std::string resolved = ResolveAudioPath(soundFileName);
+    return (!resolved.empty() && access(resolved.c_str(), R_OK) == 0) ? 1u : 0u;
 }
 
 ISound::ISound(std::shared_ptr<AndroidAudioEngineState> state, const char *soundFileName, bool looped, bool paused)
@@ -187,11 +209,14 @@ ISound::ISound(std::shared_ptr<AndroidAudioEngineState> state, const char *sound
         return;
     }
 
+    std::string resolvedPath = ResolveAudioPath(soundFileName);
+    const char *actualPath = resolvedPath.c_str();
+
     // Stream large files (>256KB, e.g., music/ambience) to prevent main-thread decode stutter & RAM bloat;
     // decode short SFX asynchronously without 3D spatialization overhead.
     ma_uint32 flags = MA_SOUND_FLAG_NO_SPATIALIZATION;
     struct stat st;
-    if (stat(soundFileName, &st) == 0 && st.st_size > 262144) {
+    if (stat(actualPath, &st) == 0 && st.st_size > 262144) {
         flags |= MA_SOUND_FLAG_STREAM;
     } else {
         flags |= MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_ASYNC;
@@ -200,10 +225,10 @@ ISound::ISound(std::shared_ptr<AndroidAudioEngineState> state, const char *sound
     std::lock_guard<std::mutex> lock(m_state->mutex);
     if (!m_state->initialized) return;
 
-    ma_result res = ma_sound_init_from_file(&m_state->engine, soundFileName, flags, NULL, NULL, &m_sound);
+    ma_result res = ma_sound_init_from_file(&m_state->engine, actualPath, flags, NULL, NULL, &m_sound);
     if (res != MA_SUCCESS) {
         __android_log_print(ANDROID_LOG_WARN, XRSOUND_LOG_TAG,
-            "Failed to load sound %s (err=%d)", soundFileName, (int)res);
+            "Failed to load sound %s (err=%d)", actualPath, (int)res);
         return;
     }
 
