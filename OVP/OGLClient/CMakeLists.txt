@@ -33,6 +33,10 @@ if(ANDROID OR ORBITER_ANDROID)
             ORBITER_GLES3=1
             ORBITER_USE_SDL2=1
     )
+    target_compile_options(OGLClient
+        PRIVATE
+            $<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_SOURCE_DIR}/android/compat/android_gles3_glad.h>
+    )
     target_include_directories(OGLClient
         PUBLIC ${ORBITER_BINARY_SDK_DIR}/include
         PUBLIC SOIL2/incs
