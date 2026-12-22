@@ -426,14 +426,16 @@ int main(int argc, char **argv) {
         using namespace orbiter_career;
         if (i == 0) {
             // Every Quick Play mission & Career contract MUST have valid relative scenario path (no traversal, no .scn suffix)
-            for (int m = 0; m < kMissionCount; ++m) {
-                const char *sp = kMissions[m].scenarioPath;
+            const int missionCount = static_cast<int>(MissionId::Count);
+            for (int m = 0; m < missionCount; ++m) {
+                const char *sp = GetMissionMeta(static_cast<MissionId>(m)).scenarioPath;
                 if (!sp || std::strlen(sp) < 5) return false;
                 if (std::strstr(sp, "..") != nullptr || std::strstr(sp, ".scn") != nullptr) return false;
             }
-            for (int c = 0; c < kContractCount; ++c) {
-                const auto &ct = kContracts[c];
-                if (ct.missionIndex < 0 || ct.missionIndex >= kMissionCount) return false;
+            for (int c = 0; c < kCareerContractCount; ++c) {
+                const auto &ct = GetCareerContract(c);
+                int tm = static_cast<int>(ct.targetMission);
+                if (tm < 0 || tm >= missionCount) return false;
             }
         }
         // Randomized GLSL 330 -> GLES 3.00 translation must preserve clipPos pattern and never re-inject gl_Position.w
