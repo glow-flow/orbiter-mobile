@@ -39,6 +39,13 @@ option(ORBITER_BUILD_UTILS "Build desktop utility tools" ON)
 option(ORBITER_BUILD_ADDONS "Build desktop addon modules" ON)
 
 if(ANDROID OR ORBITER_ANDROID)
+    # Wave 3 ARM64 Release Performance & Binary Size Optimization
+    if(CMAKE_BUILD_TYPE STREQUAL "Release")
+        add_compile_options(-O3 -DNDEBUG -ffunction-sections -fdata-sections -march=armv8-a -mtune=cortex-a76)
+        add_link_options(-Wl,--gc-sections -Wl,-z,max-page-size=16384)
+    else()
+        add_link_options(-Wl,-z,max-page-size=16384)
+    endif()
 	set(BUILD64 1)
 	set(ARCH "arm64")
 	set(PLATFORM_STRING "android-arm64")

@@ -17,6 +17,7 @@
 #include "glad.h"
 #include "OGLClient.h"
 #include "Texture.h"
+#include "../../Src/Orbiter/TextPathUtils.hpp"
 #include <cstring>
 #include "SOIL2/incs/SOIL2.h"
 #include <sys/stat.h>

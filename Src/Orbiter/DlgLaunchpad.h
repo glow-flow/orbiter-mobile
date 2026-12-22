@@ -30,4 +30,6 @@ public:
     static const std::string etype;
     std::multimap<std::string, LaunchpadItem *> m_extraItems;
     std::string m_extraSelected;
+    std::string m_cachedDescKey;
+    std::string m_cachedDescText;
 };

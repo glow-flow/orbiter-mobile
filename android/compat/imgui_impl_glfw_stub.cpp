@@ -57,7 +57,10 @@ void ImGui_ImplGlfw_NewFrame() {
     Uint64 freq = SDL_GetPerformanceFrequency();
     Uint64 now = SDL_GetPerformanceCounter();
     if (g_imgui_last_time > 0 && now > g_imgui_last_time && freq > 0) {
-        io.DeltaTime = static_cast<float>(static_cast<double>(now - g_imgui_last_time) / static_cast<double>(freq));
+        float dt = static_cast<float>(static_cast<double>(now - g_imgui_last_time) / static_cast<double>(freq));
+        if (dt < (1.0f / 240.0f)) dt = 1.0f / 240.0f;
+        if (dt > 0.1f) dt = 0.1f;
+        io.DeltaTime = dt;
     } else {
         io.DeltaTime = 1.0f / 60.0f;
     }

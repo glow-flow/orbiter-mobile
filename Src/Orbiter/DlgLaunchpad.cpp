@@ -2,6 +2,7 @@
 // Licensed under the MIT License
 
 #include "DlgLaunchpad.h"
+#include "TextPathUtils.hpp"
 #include "Orbiter.h"
 #include "Controller.h"
 #include "font_awesome_5.h"
@@ -105,7 +106,11 @@ void DlgLaunchpad::DrawExtra() {
     ImGuiWindowFlags window_flags = ImGuiWindowFlags_HorizontalScrollbar;
     static float sz1 = 0.0;
     float sz2;
-    ImGui::Splitter(true, 0.3f, 8.0f, &sz1, &sz2, 8, 8, ImGui::GetContentRegionAvail().y);
+    #ifdef __ANDROID__
+        ImGui::Splitter(true, 0.42f, 28.0f,
+#else
+        ImGui::Splitter(true, 0.3f, 8.0f,
+#endif &sz1, &sz2, 8, 8, ImGui::GetContentRegionAvail().y);
     ImGui::BeginChild("ChildL", ImVec2(sz1, ImGui::GetContentRegionAvail().y), true, window_flags);
 
 	LaunchpadItem *lpi = nullptr;
@@ -352,90 +357,101 @@ void Html2Text (char **pbuf)
 	*pbuf = outbuf;
 }
 
-std::string DlgLaunchpad::GetScenarioDescription() {
-    std::ifstream ifs;
+std::string DlgLaunchpad::GetScenarioDescription()
+{
+    std::string key = !m_SelectedDirectory.empty() ? m_SelectedDirectory : m_SelectedScenario;
+    if (key == m_cachedDescKey) {
+        return m_cachedDescText;
+    }
+    m_cachedDescKey = key;
+    m_cachedDescText.clear();
 
-    if(!m_SelectedDirectory.empty()) {
-   		ifs.open (m_SelectedDirectory + "/Description.txt");
-    } else if(!m_SelectedScenario.empty()) {
-		ifs.open (m_SelectedScenario, std::ios::in);
+    std::string path;
+    if (!m_SelectedDirectory.empty()) {
+        path = m_SelectedDirectory + "/Description.txt";
+    } else if (!m_SelectedScenario.empty()) {
+        path = m_SelectedScenario;
     } else {
-        return {};
+        return m_cachedDescText;
     }
 
-    std::string ret;
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs.is_open()) return m_cachedDescText;
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (content.empty()) return m_cachedDescText;
 
-    char *buf = ScanFileDesc (ifs, "HYPERDESC");
-    if (!buf) {
-        buf = ScanFileDesc (ifs, "DESC");
+    std::string desc = orbiter_utils::ScanFileDescFromString(content, "HYPERDESC");
+    if (desc.empty()) {
+        desc = orbiter_utils::ScanFileDescFromString(content, "DESC");
     }
-    if (buf) { // prepend style preamble
-        Html2Text(&buf);
-        ret=buf;
-        delete []buf;
+    if (!desc.empty()) {
+        m_cachedDescText = orbiter_utils::Html2TextSafe(desc.c_str());
     }
-    return ret;
-
+    return m_cachedDescText;
 }
 
 bool alphanum_sort (fs::path &i, fs::path &j) {
     return i < j;
 }
 
+struct CachedDirEntries {
+    std::vector<fs::directory_entry> dirs;
+    std::vector<fs::directory_entry> scns;
+};
+static std::map<std::string, CachedDirEntries> s_dirCache;
+
 void DlgLaunchpad::DrawDir(const char *path) {
-    if (!path || !fs::exists(path)) return;
-    std::vector<fs::path> directories;
-    for (auto &file : fs::directory_iterator(path)) {
-        if(file.path() != "." && file.path() != "..") {
-            if (file.is_directory()) {
-                directories.push_back(file.path());
+    if (!path) return;
+    std::string key(path);
+    auto it = s_dirCache.find(key);
+    if (it == s_dirCache.end()) {
+        CachedDirEntries entries;
+        std::error_code ec;
+        if (fs::exists(path, ec)) {
+            for (const auto &entry : fs::directory_iterator(path, ec)) {
+                if (ec) break;
+                if (entry.is_directory(ec)) {
+                    entries.dirs.push_back(entry);
+                } else if (entry.path().extension() == ".scn") {
+                    entries.scns.push_back(entry);
+                }
             }
+            auto byName = [](const fs::directory_entry &a, const fs::directory_entry &b) {
+                return a.path().filename().string() < b.path().filename().string();
+            };
+            std::sort(entries.dirs.begin(), entries.dirs.end(), byName);
+            std::sort(entries.scns.begin(), entries.scns.end(), byName);
         }
+        it = s_dirCache.emplace(key, std::move(entries)).first;
     }
 
-    std::sort(directories.begin(), directories.end(), alphanum_sort);
-    for(auto &p: directories) {
-        const bool is_selected = m_SelectedDirectory == p;
+    const auto &cached = it->second;
+    for (const auto &entry : cached.dirs) {
+        std::string name = entry.path().filename().string();
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
 #ifdef __ANDROID__
-        ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_SpanAvailWidth;
-#else
-        ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_OpenOnArrow;
+        flags |= ImGuiTreeNodeFlags_OpenOnDoubleClick;
 #endif
-        if(is_selected) node_flags |= ImGuiTreeNodeFlags_Selected;
-        
-        bool clicked = false;
-        if(ImGui::TreeNodeEx(p.stem().c_str(), node_flags)) {
-            clicked = ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen();
-            DrawDir(p.c_str());
-            ImGui::TreePop();
-        } else {
-            clicked = ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen();
-        }
-        if (clicked) {
+        if (m_SelectedDirectory == entry.path().string())
+            flags |= ImGuiTreeNodeFlags_Selected;
+        bool open = ImGui::TreeNodeEx(name.c_str(), flags);
+        if (ImGui::IsItemClicked()) {
+            m_SelectedDirectory = entry.path().string();
             m_SelectedScenario.clear();
-            m_SelectedDirectory = p;
+        }
+        if (open) {
+            DrawDir(entry.path().string().c_str());
+            ImGui::TreePop();
         }
     }
-
-    std::vector<fs::path> scenarios;
-    for (auto &file : fs::directory_iterator(path)) {
-        if(file.path().extension() == ".scn") {
-            if (file.is_regular_file()) {
-                scenarios.push_back(file.path());
-            }
-        }
-    }
-
-    std::sort(scenarios.begin(), scenarios.end(), alphanum_sort);
-    for(auto &p: scenarios) {
-        const bool is_selected = m_SelectedScenario == p;
-        ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-        if(is_selected) node_flags |= ImGuiTreeNodeFlags_Selected;
-        char node_text[256];
-        sprintf(node_text, ICON_FA_PAPER_PLANE" %s", p.stem().c_str());
-        ImGui::TreeNodeEx(node_text, node_flags);
-        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-            m_SelectedScenario = p;
+    for (const auto &entry : cached.scns) {
+        std::string name = entry.path().stem().string();
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
+        if (m_SelectedScenario == entry.path().string())
+            flags |= ImGuiTreeNodeFlags_Selected;
+        ImGui::TreeNodeEx(name.c_str(), flags);
+        if (ImGui::IsItemClicked()) {
+            m_SelectedScenario = entry.path().string();
             m_SelectedDirectory.clear();
         }
     }

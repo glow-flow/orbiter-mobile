@@ -134,7 +134,7 @@ void TileManager2Base::ProcessNode (QuadTreeNode<TileType> *node)
 
 #ifdef __ANDROID__
 	extern std::atomic<int> g_orbiter_android_active_tiles;
-	if (bstepdown && g_orbiter_android_active_tiles.load(std::memory_order_relaxed) >= 192) {
+	if (bstepdown && (g_orbiter_android_active_tiles.load(std::memory_order_relaxed) + 4) > 192) {
 		bstepdown = false;
 	}
 #endif

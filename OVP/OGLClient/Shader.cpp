@@ -1,5 +1,6 @@
 #include "glad.h"
 #include "Shader.h"
+#include "ShaderTranslate.hpp"
 #include "Shadinclude.hpp"
 #include <vector>
 #include <sstream>
@@ -9,19 +10,6 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #define OGLLOG(...) __android_log_print(ANDROID_LOG_ERROR, "OrbiterOGL", __VA_ARGS__)
-static std::string TranslateGLSLToGLES300(std::string src)
-{
-    const std::string v330core = "#version 330 core";
-    const std::string v330 = "#version 330";
-    const std::string glesHeader = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
-    size_t pos = src.find(v330core);
-    if (pos != std::string::npos) {
-        src.replace(pos, v330core.size(), glesHeader);
-    } else if ((pos = src.find(v330)) != std::string::npos) {
-        src.replace(pos, v330.size(), glesHeader);
-    }
-    return src;
-}
 static std::string LoadShaderWithFallback(const std::string& file)
 {
     std::string primary = std::string("Modules/OGLClient/") + file;
@@ -46,15 +34,16 @@ static std::string LoadShaderWithFallback(const std::string& file)
 Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
 {
     ShaderID = 0;
-    GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
 
 #ifdef __ANDROID__
-    std::string tmp = LoadShaderWithFallback(vertexFile);
-    tmp = TranslateGLSLToGLES300(tmp);
+    std::string vsTmp = LoadShaderWithFallback(vertexFile);
+    if (vsTmp.empty()) return;
+    vsTmp = orbiter_shader::TranslateGLSLToGLES300(vsTmp, false);
 #else
-    std::string tmp = Shadinclude::load(std::string("Modules/OGLClient/") + vertexFile);
+    std::string vsTmp = Shadinclude::load(std::string("Modules/OGLClient/") + vertexFile);
 #endif
-    const GLchar* source = tmp.c_str();
+    GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
+    const GLchar* source = vsTmp.c_str();
 
     glShaderSource(vertexShader, 1, &source, 0);
     glCompileShader(vertexShader);
@@ -82,14 +71,18 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
         return;
     }
 
-    GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
 #ifdef __ANDROID__
-    tmp = LoadShaderWithFallback(fragmentFile);
-    tmp = TranslateGLSLToGLES300(tmp);
+    std::string fsTmp = LoadShaderWithFallback(fragmentFile);
+    if (fsTmp.empty()) {
+        glDeleteShader(vertexShader);
+        return;
+    }
+    fsTmp = orbiter_shader::TranslateGLSLToGLES300(fsTmp, true);
 #else
-    tmp = Shadinclude::load(std::string("Modules/OGLClient/") + fragmentFile);
+    std::string fsTmp = Shadinclude::load(std::string("Modules/OGLClient/") + fragmentFile);
 #endif
-    source = tmp.c_str();
+    GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
+    source = fsTmp.c_str();
     glShaderSource(fragmentShader, 1, &source, 0);
     glCompileShader(fragmentShader);
 
@@ -159,47 +152,56 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
 
 Shader::~Shader()
 {
+    m_UniformCache.clear();
     if (ShaderID) {
         glDeleteProgram(ShaderID);
+        ShaderID = 0;
     }
+}
+
+GLint Shader::GetUniformLocationCached(const std::string& name) const
+{
+    if (!ShaderID) return -1;
+    auto it = m_UniformCache.find(name);
+    if (it != m_UniformCache.end()) {
+        return it->second;
+    }
+    GLint loc = glGetUniformLocation(ShaderID, name.c_str());
+    m_UniformCache.emplace(name, loc);
+    return loc;
 }
 
 void Shader::SetMat4(const std::string& name, const glm::mat4& value) const
 {
-    if (!ShaderID) return;
-    GLint location = glGetUniformLocation(ShaderID, name.c_str());
+    GLint location = GetUniformLocationCached(name);
     if (location == -1) return;
     glUniformMatrix4fv(location, 1, GL_FALSE, glm::value_ptr(value));
 }
 
 void Shader::SetVec3(const std::string& name, const glm::vec3& value) const
 {
-    if (!ShaderID) return;
-    GLint location = glGetUniformLocation(ShaderID, name.c_str());
+    GLint location = GetUniformLocationCached(name);
     if (location == -1) return;
     glUniform3fv(location, 1, glm::value_ptr(value));
 }
 
 void Shader::SetVec4(const std::string& name, const glm::vec4& value) const
 {
-    if (!ShaderID) return;
-    GLint location = glGetUniformLocation(ShaderID, name.c_str());
+    GLint location = GetUniformLocationCached(name);
     if (location == -1) return;
     glUniform4fv(location, 1, glm::value_ptr(value));
 }
 
 void Shader::SetFloat(const std::string& name, float value) const
 {
-    if (!ShaderID) return;
-    GLint location = glGetUniformLocation(ShaderID, name.c_str());
+    GLint location = GetUniformLocationCached(name);
     if (location == -1) return;
     glUniform1fv(location, 1, &value);
 }
 
-void Shader::SetInt(const std::string& name, int value)
+void Shader::SetInt(const std::string& name, int value) const
 {
-    if (!ShaderID) return;
-    GLint location = glGetUniformLocation(ShaderID, name.c_str());
+    GLint location = GetUniformLocationCached(name);
     if (location == -1) return;
     glUniform1i(location, value);
 }

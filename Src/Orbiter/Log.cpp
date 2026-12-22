@@ -4,7 +4,9 @@
 #define __LOG_CPP
 
 #include <string.h>
+#include <stdio.h>
 #include <fstream>
+#include <mutex>
 #include "Log.h"
 #include "Orbiter.h"
 #include <unistd.h>
@@ -27,15 +29,41 @@ bool finelog = false;
 
 LogOutFunc logOut = 0;
 
+namespace {
+std::mutex g_logMutex;
+FILE *g_logFile = nullptr;
+char g_logFileBuf[8192];
+
+void EnsureLogFileOpenLocked(bool truncate) {
+    if (truncate && g_logFile) {
+        fclose(g_logFile);
+        g_logFile = nullptr;
+    }
+    if (!g_logFile) {
+        g_logFile = fopen(logname, truncate ? "w" : "a");
+        if (g_logFile) {
+            setvbuf(g_logFile, g_logFileBuf, _IOFBF, sizeof(g_logFileBuf));
+        }
+    }
+}
+} // namespace
+
 void InitLog (const char *logfile, bool append)
 {
-	strcpy (logname, logfile);
-	ofstream ofs (logname, append ? ios::app : ios::out);
-	ofs << "**** " << logname << endl;
+	std::lock_guard<std::mutex> lock(g_logMutex);
+	if (logfile) {
+		snprintf(logname, sizeof(logname), "%s", logfile);
+	}
+	EnsureLogFileOpenLocked(!append);
+	if (g_logFile) {
+		fprintf(g_logFile, "**** %s\n", logname);
+		fflush(g_logFile);
+	}
 }
 
 void SetLogOutFunc(LogOutFunc func)
 {
+	std::lock_guard<std::mutex> lock(g_logMutex);
 	logOut = func;
 }
 
@@ -55,24 +83,28 @@ void LogOut (const char *msg, ...)
 void LogOutVA(const char *format, va_list ap)
 {
 	extern TimeData td;
+	char localBuf[512];
 	va_list ap_copy;
 	va_copy(ap_copy, ap);
-	vsnprintf(logs, sizeof(logs), format, ap_copy);
+	vsnprintf(localBuf, sizeof(localBuf), format ? format : "", ap_copy);
 	va_end(ap_copy);
 
 #ifdef __ANDROID__
-	__android_log_print(ANDROID_LOG_INFO, "Orbiter", "%010.3f: %s", td.SysT0, logs);
+	__android_log_print(ANDROID_LOG_INFO, "Orbiter", "%010.3f: %s", td.SysT0, localBuf);
 #endif
 
-	FILE *f = fopen(logname, "a");
-	if (f != NULL) {
-		fprintf(f, "%010.3f: %s\n", td.SysT0, logs);
-		fclose(f);
-	} else {
-		fprintf(stderr, "LogOutVA: failed to open %s: %s\n", logname, logs);
+	LogOutFunc cb = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(g_logMutex);
+		snprintf(logs, sizeof(logs), "%s", localBuf);
+		EnsureLogFileOpenLocked(false);
+		if (g_logFile != NULL) {
+			fprintf(g_logFile, "%010.3f: %s\n", td.SysT0, localBuf);
+		}
+		cb = logOut;
 	}
-	if (logOut) {
-		(*logOut)(logs);
+	if (cb) {
+		(*cb)(localBuf);
 	}
 }
 
@@ -88,7 +120,13 @@ void LogOutFine (const char *msg, ...)
 
 void LogOut ()
 {
-	LogOut (logs);
+	// Safe "%s" prevents format-string vulnerability if logs contains '%'
+	char copy[256];
+	{
+		std::lock_guard<std::mutex> lock(g_logMutex);
+		snprintf(copy, sizeof(copy), "%s", logs);
+	}
+	LogOut("%s", copy);
 }
 
 void LogOut_Error (const char *func, const char *file, int line, const char *msg, ...)
@@ -107,12 +145,13 @@ void LogOut_Error_Start()
 void LogOut_Error_End()
 {
 	LogOut("===============================================================");
+	std::lock_guard<std::mutex> lock(g_logMutex);
+	if (g_logFile) fflush(g_logFile);
 }
 
 void LogOut_Location(const char* func, const char* file, int line)
 {
 	LogOut("[%s | %s | %d]", func, file, line);
-
 }
 
 void LogOut_ErrorVA(const char *func, const char *file, int line, const char *msg, va_list ap)
@@ -124,21 +163,15 @@ void LogOut_ErrorVA(const char *func, const char *file, int line, const char *ms
 }
 
 void LogOut_LastError (const char *func, const char *file, int line)
-{/*
-	int err = GetLastError();
-	LPTSTR errString = NULL;
-	FormatMessage (FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_ALLOCATE_BUFFER|FORMAT_MESSAGE_IGNORE_INSERTS,NULL,err,MAKELANGID(LANG_NEUTRAL,SUBLANG_DEFAULT),(LPTSTR)&errString,0,NULL);
-	LogOut_Error (func, file, line, errString);
-	if (errString) LocalFree(errString);*/
+{
+	(void)func; (void)file; (void)line;
 }
 
 void LogOut_Obsolete (const char *func, const char *msg)
 {
 	LogOut ("---------------------------------------------------------------");
-	strcpy (logs, ">>> WARNING: Obsolete API function used: ");
-	strcat (logs, func);
-	LogOut ();
-	if (msg) LogOut (msg);
+	LogOut (">>> WARNING: Obsolete API function used: %s", func ? func : "(null)");
+	if (msg) LogOut ("%s", msg);
 	else {
 		LogOut ("At least one active module is accessing an obsolete interface function.");
 		LogOut ("Addons which rely on obsolete functions may not be compatible with");
@@ -152,34 +185,26 @@ void LogOut_Warning (const char *func, const char *file, int line, const char *m
 	va_list ap;
 	char warnbuf[512];
 	va_start (ap, msg);
-	vsnprintf(warnbuf, sizeof(warnbuf), msg, ap);
+	vsnprintf(warnbuf, sizeof(warnbuf), msg ? msg : "", ap);
 	va_end(ap);
 
 #ifdef __ANDROID__
-	__android_log_print(ANDROID_LOG_WARN, "Orbiter", "WARNING: %s [%s | %s | %d]", warnbuf, func, file, line);
+	__android_log_print(ANDROID_LOG_WARN, "Orbiter", "WARNING: %s [%s | %s | %d]",
+		warnbuf, func ? func : "", file ? file : "", line);
 #endif
 
-	FILE *f = fopen (logname, "a");
-	if (f != NULL) {
-		fputs ("--------------------------- WARNING: --------------------------\n>>> ", f);
-		fputs (warnbuf, f);
-		fprintf (f, "\n>>> [%s | %s | %d]\n", func, file, line);
-		fputs ("---------------------------------------------------------------\n", f);
-		fclose (f);
+	std::lock_guard<std::mutex> lock(g_logMutex);
+	EnsureLogFileOpenLocked(false);
+	if (g_logFile != NULL) {
+		fputs ("--------------------------- WARNING: --------------------------\n>>> ", g_logFile);
+		fputs (warnbuf, g_logFile);
+		fprintf (g_logFile, "\n>>> [%s | %s | %d]\n", func ? func : "", file ? file : "", line);
+		fputs ("---------------------------------------------------------------\n", g_logFile);
+		fflush (g_logFile);
 	}
 }
 
 void tracenew (char *fname, int line)
 {
-#define TESTALLOC 2
-#if TESTALLOC == 1
-	ofstream ofs("tracenew.txt", ios::app);
-	sprintf (DBG_MSG, "T=%f, %s: %d", SimT, fname, line);
-	ofs << DBG_MSG << endl;
-	ofs.close();
-#elif TESTALLOC == 2
-	sprintf (DBG_MSG, "T=%f, %s: %d", td.SimT0, fname, line);
-#else
-	MessageBeep (-1);
-#endif
+	(void)fname; (void)line;
 }

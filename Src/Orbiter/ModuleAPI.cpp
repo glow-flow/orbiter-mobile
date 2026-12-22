@@ -138,39 +138,41 @@ void Module::clbkPause (bool pause)
 
 OAPIFUNC MODULEHANDLE oapiModuleLoad (const char *name) {
 #ifdef __ANDROID__
-	// On Android 10+ (W^X), dlopen loads packaged shared libraries by basename from nativeLibraryDir.
-	if (name) {
-		std::string s(name);
-		size_t slash = s.find_last_of("/\\");
-		std::string base = (slash != std::string::npos) ? s.substr(slash + 1) : s;
-		if (!base.empty()) {
-			if (void *h = dlopen(base.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
-			const char *err1 = dlerror();
-			if (base.rfind("lib", 0) != 0) {
-				std::string prefixed = "lib" + base;
-				if (void *h = dlopen(prefixed.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
-				const char *err2 = dlerror();
-				__android_log_print(ANDROID_LOG_ERROR, "OrbiterModule",
-					"oapiModuleLoad(%s) failed: %s / %s", name, err1 ? err1 : "?", err2 ? err2 : "?");
-			} else {
-				__android_log_print(ANDROID_LOG_ERROR, "OrbiterModule",
-					"oapiModuleLoad(%s) failed: %s", name, err1 ? err1 : "?");
-			}
-		}
+	if (!name || !name[0]) return nullptr;
+	std::string s(name);
+	size_t slash = s.find_last_of("/\\");
+	std::string base = (slash != std::string::npos) ? s.substr(slash + 1) : s;
+	if (base.empty() || base == "." || base == "..") return nullptr;
+	if (void *h = dlopen(base.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
+	const char *err1 = dlerror();
+	if (base.rfind("lib", 0) != 0) {
+		std::string prefixed = "lib" + base;
+		if (void *h = dlopen(prefixed.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
+		const char *err2 = dlerror();
+		__android_log_print(ANDROID_LOG_ERROR, "OrbiterModule",
+			"oapiModuleLoad(%s) failed: %s / %s", name, err1 ? err1 : "?", err2 ? err2 : "?");
+	} else {
+		__android_log_print(ANDROID_LOG_ERROR, "OrbiterModule",
+			"oapiModuleLoad(%s) failed: %s", name, err1 ? err1 : "?");
 	}
-#endif
+	return nullptr;
+#else
+	if (!name || !name[0]) return nullptr;
 	std::string path = oapiGetFilePath(name);
 #ifdef RTLD_DEEPBIND
 	return dlopen(path.c_str(), RTLD_LAZY|RTLD_GLOBAL|RTLD_DEEPBIND);
 #else
 	return dlopen(path.c_str(), RTLD_LAZY|RTLD_GLOBAL);
 #endif
+#endif
 }
 
 OAPIFUNC void oapiModuleUnload (MODULEHANDLE h) {
+	if (!h) return;
 	dlclose(h);
 }
 
 OAPIFUNC void *oapiModuleGetProcAddress (MODULEHANDLE h, const char *func) {
+	if (!h || !func) return nullptr;
 	return dlsym(h, func);
 }

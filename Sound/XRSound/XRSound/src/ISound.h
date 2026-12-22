@@ -6,6 +6,8 @@
 
 #ifdef __ANDROID__
 #include "miniaudio.h"
+#include <atomic>
+#include <deque>
 #include <vector>
 #include <mutex>
 #include <memory>
@@ -19,16 +21,17 @@ struct AndroidAudioEngineState {
     bool bgPaused = false;
     std::mutex mutex;
     std::unordered_set<ISound *> activeSounds;
-    std::vector<ISound *> fireAndForget;
+    std::deque<ISound *> fireAndForget;
 };
 
 class ISound {
 public:
     ISound(std::shared_ptr<AndroidAudioEngineState> state, const char *soundFileName, bool looped, bool paused);
     ~ISound();
-    bool isValid() const { return m_valid; }
-    void invalidateFromEngine();
+    bool isValid() const { return m_valid.load(std::memory_order_acquire); }
+    void invalidateFromEngineLocked();
     bool isFinished();
+    bool isFinishedLocked();
     void setVolume(float vol);
     void setIsLooped(bool looped);
     void setIsPaused(bool paused);
@@ -43,9 +46,10 @@ public:
 private:
     std::shared_ptr<AndroidAudioEngineState> m_state;
     ma_sound m_sound;
-    bool m_valid;
-    float m_pan;
-    float m_speed;
+    std::atomic<bool> m_valid;
+    std::atomic<float> m_pan;
+    std::atomic<float> m_speed;
+    ma_uint32 m_sampleRate;
 };
 
 class ISoundEngine {
@@ -57,7 +61,7 @@ public:
     const char *getDriverName();
     unsigned int preload(const char *soundFileName);
 private:
-    void cleanupFinishedLocked();
+    void collectFinishedLocked(std::vector<ISound *> &toDelete);
     std::shared_ptr<AndroidAudioEngineState> m_state;
 };
 
@@ -98,9 +102,9 @@ public:
     ALuint preload(const char *soundFileName);
 private:
     bool m_Initialised;
+    std::unordered_map<std::string, ALuint> m_bufferCache;
     ALCdevice *m_device;
     ALCcontext *m_context;
-    std::unordered_map<std::string, ALuint> m_buffers;
 };
 
 #endif

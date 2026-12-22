@@ -19,14 +19,21 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
     }
     vec3 lightDir;
     if(light.dltType == LIGHT_DIRECTIONAL) {
-        lightDir = normalize(-light.dvDirection);
+        vec3 d = -light.dvDirection;
+        float dLen = length(d);
+        lightDir = (dLen > 1e-6) ? (d / dLen) : vec3(0.0, 1.0, 0.0);
     } else {
-        lightDir = normalize(light.dvPosition - fragPos);
+        vec3 d = light.dvPosition - fragPos;
+        float dLen = length(d);
+        lightDir = (dLen > 1e-6) ? (d / dLen) : vec3(0.0, 1.0, 0.0);
     }
 
     float spotfactor = 1.0;
     if(light.dltType == LIGHT_SPOT) {
-        spotfactor = (dot(lightDir, normalize(-light.dvDirection)) - light.dvPhi) * light.dvTheta;
+        vec3 sd = -light.dvDirection;
+        float sdLen = length(sd);
+        vec3 spotDir = (sdLen > 1e-6) ? (sd / sdLen) : vec3(0.0, 1.0, 0.0);
+        spotfactor = (dot(lightDir, spotDir) - light.dvPhi) * light.dvTheta;
         spotfactor = clamp(spotfactor, 0.0, 1.0);
     }
 
@@ -41,10 +48,11 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
 
     float attenuation = 1.0;
     if(light.dltType != LIGHT_DIRECTIONAL) {
-        // attenuation
+        // attenuation (guarded against 0.0 denominator NaN/Inf on Mali)
         float distance    = length(light.dvPosition - fragPos);
-        attenuation = 1.0 / (light.dvAttenuation0 + light.dvAttenuation1 * distance +
-                    light.dvAttenuation2 * (distance * distance));
+        float denom = max(light.dvAttenuation0 + light.dvAttenuation1 * distance +
+                    light.dvAttenuation2 * (distance * distance), 1e-6);
+        attenuation = 1.0 / denom;
     }
 
     diff*=attenuation*spotfactor;
@@ -58,12 +66,11 @@ void CalcLight( out vec3 diffuse, out vec3 specular,
 
 vec3 lumaBasedReinhardToneMapping(vec3 color)
 {
-	//const float gamma=2.2;
+	// Guard against negative channels and +Inf overflow on Mali FP16/FP32
+	color = clamp(color, vec3(0.0), vec3(1e4));
 	float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
 	if (luma > 1e-5) {
-		float toneMappedLuma = 1.3 * luma / (1.0 + luma);
-		color *= toneMappedLuma / luma;
+		color *= 1.3 / (1.0 + luma);
 	}
-	//color = pow(color, vec3(1. / gamma));
 	return color;
 }

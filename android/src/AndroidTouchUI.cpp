@@ -1,6 +1,7 @@
 #ifdef __ANDROID__
 
 #include "AndroidTouchUI.h"
+#include "AndroidTouchLogic.hpp"
 #include <SDL.h>
 #include "GUIManager.h"
 #include "Orbiter.h"
@@ -300,7 +301,11 @@ void StepTimeWarp(bool faster) {
 
 void ZeroRcsForMode(VESSEL *v, int attMode) {
     if (!v) return;
-    if (attMode == 1) {
+    if (attMode == 0) {
+        v->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, 0.0);
+        v->SetControlSurfaceLevel(AIRCTRL_AILERON, 0.0);
+        v->SetControlSurfaceLevel(AIRCTRL_RUDDER, 0.0);
+    } else if (attMode == 1) {
         v->SetThrusterGroupLevel(THGROUP_ATT_PITCHUP, 0.0);
         v->SetThrusterGroupLevel(THGROUP_ATT_PITCHDOWN, 0.0);
         v->SetThrusterGroupLevel(THGROUP_ATT_YAWRIGHT, 0.0);
@@ -434,7 +439,11 @@ bool HandleHudTap(VESSEL *v, float px, float py) {
                 v->SetControlSurfaceLevel(AIRCTRL_ELEVATORTRIM, trim);
             }
         } else if (g_layout.sysBtns[6].Contains(px, py)) {
-            if (v) v->Undock(0);
+            if (v && v->GetDockCount() > 0) {
+                for (DWORD dp = 0; dp < v->GetDockCount(); ++dp) {
+                    if (v->DockingStatus(dp) == 1) { v->Undock(dp); break; }
+                }
+            }
         } else if (g_layout.sysBtns[7].Contains(px, py)) {
             SendKeyTap(OAPI_KEY_F4); // Orbiter Menu Dialog
         }

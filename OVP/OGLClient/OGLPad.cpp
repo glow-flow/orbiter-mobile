@@ -377,6 +377,7 @@ void OGLPad::Ellipse (int x0, int y0, int x1, int y1)
 
 void OGLPad::Polygon (const oapi::IVECTOR2 *pt, int npt)
 {
+    if (!pt || npt <= 0) return;
     nvgBeginPath(s_nvg);
     nvgMoveTo(s_nvg, pt->x + m_xOrigin, pt->y + m_yOrigin);
 
@@ -393,6 +394,7 @@ void OGLPad::Polygon (const oapi::IVECTOR2 *pt, int npt)
 
 void OGLPad::Polyline (const oapi::IVECTOR2 *pt, int npt)
 {
+    if (!pt || npt <= 0) return;
     nvgBeginPath(s_nvg);
     nvgMoveTo(s_nvg, pt->x + m_xOrigin, pt->y + m_yOrigin);
 
@@ -426,7 +428,7 @@ void OGLPad::PolyPolyline (const oapi::IVECTOR2 *pt, const int *npt, const int n
 OGLFont::OGLFont (int height, bool prop, const char *face, Style style, int orientation, bool aa): oapi::Font (height, prop, face, style, orientation)
 {
 	rotationRadians = -3.1415926535898/180.0 * (orientation * 0.1f);
-    m_facename = face;
+    m_facename = face ? face : "sans";
     m_Height = height;
 	antialiased = aa;
 

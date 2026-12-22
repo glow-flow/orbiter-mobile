@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 #include <string>
+#include <unordered_map>
 #ifndef __ANDROID__
 #include <GLFW/glfw3.h>
 #else
@@ -22,23 +23,11 @@ public:
     void SetVec3(const std::string& name, const glm::vec3& value) const;
     void SetVec4(const std::string& name, const glm::vec4& value) const;
     void SetFloat(const std::string& name, float value) const;
-    void SetInt(const std::string& name, int value);
-/*
-    virtual void SetIntArray(const std::string& name, int* values, uint32_t count);
-    virtual void SetFloat(const std::string& name, float value);
-    virtual void SetFloat2(const std::string& name, const glm::vec2& value);
-    virtual void SetFloat4(const std::string& name, const glm::vec4& value);
+    void SetInt(const std::string& name, int value) const;
 
-    void UploadUniformInt(const std::string& name, int value);
-    void UploadUniformIntArray(const std::string& name, int* values, uint32_t count);
-
-    void UploadUniformFloat(const std::string& name, float value);
-    void UploadUniformFloat2(const std::string& name, const glm::vec2& value);
-    void UploadUniformFloat3(const std::string& name, const glm::vec3& value);
-    void UploadUniformFloat4(const std::string& name, const glm::vec4& value);
-
-    void UploadUniformMat3(const std::string& name, const glm::mat3& matrix);
-    void UploadUniformMat4(const std::string& name, const glm::mat4& matrix);
-*/
     GLuint ShaderID;
+
+private:
+    GLint GetUniformLocationCached(const std::string& name) const;
+    mutable std::unordered_map<std::string, GLint> m_UniformCache;
 };

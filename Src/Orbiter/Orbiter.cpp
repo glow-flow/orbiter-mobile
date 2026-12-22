@@ -21,6 +21,7 @@
 #include "cmdline.h"
 #include "D3dmath.h"
 #include "Log.h"
+#include "TextPathUtils.hpp"
 #include "State.h"
 #include "Astro.h"
 #include "Camera.h"
