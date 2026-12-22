@@ -84,7 +84,6 @@ jobs:
             build/android-arm64-release/OVP/OGLClient/libOGLClient.so \
             build/android-arm64-release/Sound/XRSound/XRSound/src/libXRSound.so \
             build/android-arm64-release/Src/Vessel/DeltaGlider/libDeltaGlider.so \
-            build/android-arm64-release/Src/Vessel/ISS/libISS.so \
             build/android-arm64-release/Src/Vessel/ShuttlePB/libShuttlePB.so \
             build/android-arm64-release/Src/Celbody/Vsop87/libVsop87.so \
             build/android-arm64-release/Src/Celbody/Vsop87/Earth/libEarth.so \
@@ -103,7 +102,7 @@ jobs:
           if [ -d Config ]; then cp -r Config/* "$ASSETS/Config/"; fi
           if [ -d Scenarios ]; then cp -r Scenarios/* "$ASSETS/Scenarios/"; fi
           if [ -d Textures ]; then cp -r Textures/* "$ASSETS/Textures/"; fi
-          if [ -d Sound ]; then cp -r Sound/* "$ASSETS/Sound/"; fi
+          if [ -d Sound ]; then rsync -a --include='*/' --include='*.wav' --include='*.ogg' --include='*.mp3' --include='*.flac' --include='*.cfg' --exclude='*' Sound/ "$ASSETS/Sound/"; fi
           if [ -d Images ]; then cp -r Images/* "$ASSETS/Images/"; fi
           if [ -d build/android-arm64-release/Config ]; then cp -r build/android-arm64-release/Config/* "$ASSETS/Config/"; fi
           if [ -d build/android-arm64-release/Meshes ]; then cp -r build/android-arm64-release/Meshes/* "$ASSETS/Meshes/"; fi
