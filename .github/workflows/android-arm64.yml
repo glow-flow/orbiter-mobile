@@ -33,9 +33,9 @@ jobs:
           g++ -O2 -std=c++17 -Wall -Wextra -Werror \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             -DORBITER_DDS_NO_GL \
-            -Itests/property_tests -Iandroid/src -Iandroid/compat \
+            -ITests/property_tests -Iandroid/src -Iandroid/compat \
             -IOVP/OGLClient -ISound/XRSound/XRSound/src -ISrc/Orbiter \
-            tests/property_tests/main.cpp \
+            Tests/property_tests/main.cpp \
             -o /tmp/orbiter_pbt
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
           UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
