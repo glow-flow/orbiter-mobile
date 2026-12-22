@@ -32,6 +32,8 @@ if(ANDROID OR ORBITER_ANDROID)
             IMGUI_IMPL_OPENGL_ES3=1
             ORBITER_GLES3=1
             ORBITER_USE_SDL2=1
+            NVG_NO_STB=1
+            FONS_USE_FREETYPE=1
     )
     target_compile_options(OGLClient
         PRIVATE
@@ -46,6 +48,7 @@ if(ANDROID OR ORBITER_ANDROID)
         ${ORBITER_SDK_LIB}
         Orbiter_server
         SDL2::SDL2-static
+        freetype
         GLESv3
         EGL
         log
