@@ -401,9 +401,18 @@ void XRSoundDLL::clbkPreStep(double simtDoNotUse, double simdt, double mjd)
 // which should suffice for normal realtime deltas.
 // Note: it is OK for this method to be static without a mutex because Orbiter is single-threaded
 // This code was cloned from Vessel3Ext.h.
+#ifdef __ANDROID__
+#include <time.h>
+#endif
 double XRSoundDLL::GetSystemUptime()
 {
+#ifdef __ANDROID__
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+#else
     return glfwGetTime();
+#endif
 }
 
 // Invoked when the pause/resume state of the simulation has changed.
