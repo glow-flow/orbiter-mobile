@@ -22,7 +22,7 @@ jobs:
       - name: Install Ninja, CMake and glslangValidator
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake file glslang-tools python3
+          sudo apt-get install -y ninja-build cmake file glslang-tools python3 libglm-dev
 
       - name: Validate all 32 OGLClient shaders as GLSL ES 3.00
         run: |
