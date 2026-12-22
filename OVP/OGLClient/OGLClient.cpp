@@ -465,7 +465,10 @@ GLFWwindow *OGLClient::clbkCreateRenderWindow ()
 	}
 	SDL_GL_MakeCurrent(sdlWnd, g_android_gl_ctx);
 	SDL_GL_SetSwapInterval(1);
-	SDL_GL_GetDrawableSize(sdlWnd, &m_width, &m_height);
+	int drawW = reqW, drawH = reqH;
+	SDL_GL_GetDrawableSize(sdlWnd, &drawW, &drawH);
+	m_width = drawW;
+	m_height = drawH;
 	hRenderWnd = reinterpret_cast<GLFWwindow*>(sdlWnd);
 #else
     glfwWindowHint(
@@ -1292,6 +1295,7 @@ void OGLClient::clbkImGuiRenderDrawData ()
 	ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 	Renderer::CheckError("ImGui_ImplOpenGL3_RenderDrawData");
 
+#ifndef __ANDROID__
 	ImGuiIO &io = ImGui::GetIO();
 	if(io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
 		GLFWwindow* backup_current_context = glfwGetCurrentContext();
@@ -1301,6 +1305,7 @@ void OGLClient::clbkImGuiRenderDrawData ()
 		Renderer::CheckError("ImGui::RenderPlatformWindowsDefault");
 		glfwMakeContextCurrent(backup_current_context);
 	}
+#endif
 }
 
 /**
