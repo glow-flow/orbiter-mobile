@@ -47,7 +47,7 @@ if(ANDROID OR ORBITER_ANDROID)
     target_link_libraries(OGLClient
         ${ORBITER_SDK_LIB}
         Orbiter_server
-        SDL2::SDL2-static
+        SDL2::SDL2
         freetype
         GLESv3
         EGL

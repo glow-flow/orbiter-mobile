@@ -6,6 +6,10 @@
 #include "fa_solid_900.h"
 #include "Camera.h"
 #include "Pane.h"
+#ifdef __ANDROID__
+#include "AndroidTouchUI.h"
+#include <unistd.h>
+#endif
 #define STB_IMAGE_IMPLEMENTATION
 #include "external/stb_image/stb_image.h"
 
@@ -215,7 +219,9 @@ GUIManager::GUIManager()
 	IMGUI_CHECKVERSION();
 	ImGui::CreateContext();
 	ImGuiIO& io = ImGui::GetIO();
+#ifndef __ANDROID__
 	io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+#endif
 //	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 //	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
 //	io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable Gamepad Controls
@@ -247,6 +253,10 @@ GUIManager::GUIManager()
 	ImGui::StyleColorsClassic();
 
 	ImGuiSetStyle();
+#ifdef __ANDROID__
+	ImGui::GetStyle().TouchExtraPadding = ImVec2(6.0f, 6.0f);
+	ImGui::GetStyle().ScaleAllSizes(1.25f);
+#endif
 
 	ImFontConfig config;
 
@@ -256,21 +266,28 @@ GUIManager::GUIManager()
 	icons_config.PixelSnapH = true;
 	icons_config.FontDataOwnedByAtlas = false;
 	
-	fontDefault = io.Fonts->AddFontFromFileTTF("Roboto-Medium.ttf", 14.0f, &config, GetGlyphRangesOrbiter());
+#ifdef __ANDROID__
+	const char *medFont = (access("Roboto-Medium.ttf", R_OK) == 0) ? "Roboto-Medium.ttf" : "/system/fonts/Roboto-Regular.ttf";
+	const char *boldFont = (access("Roboto-Bold.ttf", R_OK) == 0) ? "Roboto-Bold.ttf" : "/system/fonts/Roboto-Bold.ttf";
+#else
+	const char *medFont = "Roboto-Medium.ttf";
+	const char *boldFont = "Roboto-Bold.ttf";
+#endif
+	fontDefault = io.Fonts->AddFontFromFileTTF(medFont, 14.0f, &config, GetGlyphRangesOrbiter());
 	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 14.0, &icons_config, icons_ranges);
 
-	fontBold = io.Fonts->AddFontFromFileTTF("Roboto-Bold.ttf", 14.0f, &config, GetGlyphRangesOrbiter());
+	fontBold = io.Fonts->AddFontFromFileTTF(boldFont, 14.0f, &config, GetGlyphRangesOrbiter());
 
-	fontH1 = io.Fonts->AddFontFromFileTTF("Roboto-Medium.ttf", 18.0f, &config, GetGlyphRangesOrbiter());
+	fontH1 = io.Fonts->AddFontFromFileTTF(medFont, 18.0f, &config, GetGlyphRangesOrbiter());
 //	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 18.0, &icons_config, icons_ranges);
 
-	fontH2 = io.Fonts->AddFontFromFileTTF("Roboto-Medium.ttf", 24.0f, &config, GetGlyphRangesOrbiter());
+	fontH2 = io.Fonts->AddFontFromFileTTF(medFont, 24.0f, &config, GetGlyphRangesOrbiter());
 	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 24.0, &icons_config, icons_ranges);
 
-	fontH3 = io.Fonts->AddFontFromFileTTF("Roboto-Medium.ttf", 30.0f, &config, GetGlyphRangesOrbiter());
+	fontH3 = io.Fonts->AddFontFromFileTTF(medFont, 30.0f, &config, GetGlyphRangesOrbiter());
 //	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 30.0, &icons_config, icons_ranges);
 
-	fontSmall = io.Fonts->AddFontFromFileTTF("Roboto-Medium.ttf", 11.0f, &config, GetGlyphRangesOrbiter());
+	fontSmall = io.Fonts->AddFontFromFileTTF(medFont, 11.0f, &config, GetGlyphRangesOrbiter());
 
 	io.Fonts->Build();
 }
@@ -331,6 +348,9 @@ void GUIManager::RenderGUI()
 			ctrl->Show();
 		}
 	}
+#ifdef __ANDROID__
+	AndroidTouchUI::RenderOverlay(this);
+#endif
 
 	ImGui::Render();
 	g_pOrbiter->GetGraphicsClient()->clbkImGuiRenderDrawData ();
@@ -632,9 +652,21 @@ void GUIManager::SetupCallbacks()
 	glfwSetJoystickCallback(InputController::JoystickCallback);
 }
 
+bool GUIManager::ShouldCloseWindow() {
+#ifdef __ANDROID__
+	return AndroidTouchUI::ShouldClose();
+#else
+	return glfwWindowShouldClose(hRenderWnd);
+#endif
+}
+
 void GUIManager::PollEvents(bool sp) { 
 	splashScreen = sp;
+#ifdef __ANDROID__
+	AndroidTouchUI::PollEvents(this, sp);
+#else
 	glfwPollEvents();
+#endif
 	if(!splashScreen && splashResize) {
 		splashResize = false;
 		int width, height;

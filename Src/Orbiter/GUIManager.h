@@ -34,7 +34,7 @@ class GUIManager {
 		void framebuffer_size_callback(GLFWwindow *window, int width, int height);
 		GLFWwindow *hRenderWnd; // render window handle
 		void CloseWindow() { glfwSetWindowShouldClose(hRenderWnd, GL_TRUE); }
-		bool ShouldCloseWindow() { return glfwWindowShouldClose(hRenderWnd); }
+		bool ShouldCloseWindow();
 		void DisableMouseCursor() { glfwSetInputMode(hRenderWnd, GLFW_CURSOR, GLFW_CURSOR_DISABLED); }
 		void EnableMouseCursor() { glfwSetInputMode(hRenderWnd, GLFW_CURSOR, GLFW_CURSOR_NORMAL); }
 		void SetupCallbacks();

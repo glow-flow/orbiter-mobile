@@ -5,7 +5,7 @@
 #set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -SAFESEH:NO")
 
 if(ANDROID OR ORBITER_ANDROID)
-	set(ORBITER_IMGUI_PLATFORM_SRC ${CMAKE_SOURCE_DIR}/android/compat/imgui_impl_glfw_stub.cpp)
+	set(ORBITER_IMGUI_PLATFORM_SRC ${CMAKE_SOURCE_DIR}/android/compat/imgui_impl_glfw_stub.cpp ${CMAKE_SOURCE_DIR}/android/src/AndroidTouchUI.cpp)
 else()
 	set(ORBITER_IMGUI_PLATFORM_SRC imgui_impl_glfw.cpp)
 endif()
@@ -167,6 +167,7 @@ target_include_directories(Orbiter_server PUBLIC
 	${EXTERN_DIR}/imgui-notify/example/src
 	${EXTERN_DIR}/md4c/src
 	${EXTERN_DIR}/imgui_md
+	$<$<BOOL:${ANDROID}>:${CMAKE_SOURCE_DIR}/android/src>
 )
 
 target_link_libraries(Orbiter_server
@@ -174,6 +175,7 @@ target_link_libraries(Orbiter_server
 	${Orbiter_server_libs}
 	${CMAKE_DL_LIBS}
 	$<$<BOOL:${ANDROID}>:log>
+	$<$<BOOL:${ANDROID}>:SDL2::SDL2>
 	$<$<NOT:$<BOOL:${ANDROID}>>:glfw>
 	imgui
 	imgui-node-editor

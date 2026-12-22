@@ -45,7 +45,7 @@ jobs:
         run: |
           cmake --preset android-arm64-release -DORBITER_HOST_MESHC=${{ github.workspace }}/build/host-meshc
 
-      - name: Build Stage 6 Android Core, OGLClient, DeltaGlider & XRSound (miniaudio)
+      - name: Build Stage 7 Android Core, Touch UI, OGLClient, DeltaGlider & XRSound
         run: |
           cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon OGLClient ShuttlePB ISS DeltaGlider XRSound_dll -j$(nproc)
 
