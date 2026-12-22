@@ -1,8 +1,224 @@
+#ifdef __ANDROID__
+#define MINIAUDIO_IMPLEMENTATION
+#endif
+
 #include "ISound.h"
 #include <stdlib.h>
-#include <sndfile.h>
 #include <vector>
 #include <cstring>
+
+#ifdef __ANDROID__
+#include <unistd.h>
+#include <android/log.h>
+
+#define XRSOUND_LOG_TAG "OrbiterXRSound"
+
+ISoundEngine::ISoundEngine() : m_Initialised(false) {
+    ma_engine_config cfg = ma_engine_config_init();
+    ma_result res = ma_engine_init(&cfg, &m_engine);
+    if (res == MA_SUCCESS) {
+        m_Initialised = true;
+        __android_log_print(ANDROID_LOG_INFO, XRSOUND_LOG_TAG,
+            "miniaudio engine initialised (sampleRate=%u)", ma_engine_get_sample_rate(&m_engine));
+    } else {
+        __android_log_print(ANDROID_LOG_ERROR, XRSOUND_LOG_TAG,
+            "ma_engine_init failed (err=%d)", (int)res);
+    }
+}
+
+ISoundEngine::~ISoundEngine() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (ISound *s : m_fireAndForget) {
+            delete s;
+        }
+        m_fireAndForget.clear();
+    }
+    if (m_Initialised) {
+        ma_engine_uninit(&m_engine);
+        m_Initialised = false;
+    }
+}
+
+void ISoundEngine::drop() {
+    // Lifecycle managed by XRSoundEngine owner
+}
+
+void ISoundEngine::cleanupFinished() {
+    auto it = m_fireAndForget.begin();
+    while (it != m_fireAndForget.end()) {
+        if ((*it)->isFinished()) {
+            delete *it;
+            it = m_fireAndForget.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+ISound *ISoundEngine::play2D(const char *soundFileName, bool playLooped, bool startPaused, bool track) {
+    if (!m_Initialised || !soundFileName || soundFileName[0] == '\0') {
+        return nullptr;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        cleanupFinished();
+    }
+
+    ISound *snd = new ISound(&m_engine, soundFileName, playLooped, startPaused);
+    if (!snd->isValid()) {
+        delete snd;
+        return nullptr;
+    }
+
+    if (startPaused || track) {
+        return snd;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_fireAndForget.push_back(snd);
+    }
+    return nullptr;
+}
+
+const char *ISoundEngine::getDriverName() {
+    return "miniaudio (AAudio/OpenSLES)";
+}
+
+unsigned int ISoundEngine::preload(const char *soundFileName) {
+    if (!soundFileName || soundFileName[0] == '\0') {
+        return 0;
+    }
+    return (access(soundFileName, R_OK) == 0) ? 1u : 0u;
+}
+
+ISound::ISound(ma_engine *engine, const char *soundFileName, bool looped, bool paused)
+    : m_engine(engine), m_valid(false), m_pan(0.0f), m_speed(1.0f) {
+    std::memset(&m_sound, 0, sizeof(m_sound));
+    if (!engine || !soundFileName) {
+        return;
+    }
+
+    ma_result res = ma_sound_init_from_file(engine, soundFileName, MA_SOUND_FLAG_DECODE, NULL, NULL, &m_sound);
+    if (res != MA_SUCCESS) {
+        __android_log_print(ANDROID_LOG_WARN, XRSOUND_LOG_TAG,
+            "Failed to load sound %s (err=%d)", soundFileName, (int)res);
+        return;
+    }
+
+    m_valid = true;
+    ma_sound_set_looping(&m_sound, looped ? MA_TRUE : MA_FALSE);
+    if (!paused) {
+        ma_sound_start(&m_sound);
+    }
+}
+
+ISound::~ISound() {
+    if (m_valid) {
+        ma_sound_uninit(&m_sound);
+        m_valid = false;
+    }
+}
+
+bool ISound::isFinished() {
+    if (!m_valid) {
+        return true;
+    }
+    return ma_sound_at_end(&m_sound) != MA_FALSE;
+}
+
+void ISound::setVolume(float vol) {
+    if (m_valid) {
+        ma_sound_set_volume(&m_sound, vol);
+    }
+}
+
+void ISound::setIsLooped(bool looped) {
+    if (m_valid) {
+        ma_sound_set_looping(&m_sound, looped ? MA_TRUE : MA_FALSE);
+    }
+}
+
+void ISound::setIsPaused(bool paused) {
+    if (!m_valid) {
+        return;
+    }
+    if (paused) {
+        ma_sound_stop(&m_sound);
+    } else if (!ma_sound_is_playing(&m_sound)) {
+        ma_sound_start(&m_sound);
+    }
+}
+
+void ISound::setPan(float pan) {
+    m_pan = pan;
+    if (m_valid) {
+        ma_sound_set_pan(&m_sound, pan);
+    }
+}
+
+float ISound::getPan() {
+    return m_pan;
+}
+
+bool ISound::setPlaybackSpeed(float speed) {
+    if (speed <= 0.0f) {
+        return false;
+    }
+    m_speed = speed;
+    if (m_valid) {
+        ma_sound_set_pitch(&m_sound, speed);
+    }
+    return true;
+}
+
+float ISound::getPlaybackSpeed() {
+    return m_speed;
+}
+
+bool ISound::setPlayPosition(unsigned int pos) {
+    if (!m_valid || !m_engine) {
+        return false;
+    }
+    ma_uint32 sr = ma_engine_get_sample_rate(m_engine);
+    if (sr == 0) {
+        return false;
+    }
+    ma_uint64 frame = (static_cast<ma_uint64>(pos) * sr) / 1000ULL;
+    return ma_sound_seek_to_pcm_frame(&m_sound, frame) == MA_SUCCESS;
+}
+
+unsigned int ISound::getPlayPosition() {
+    if (!m_valid || !m_engine) {
+        return 0;
+    }
+    ma_uint32 sr = ma_engine_get_sample_rate(m_engine);
+    if (sr == 0) {
+        return 0;
+    }
+    ma_uint64 cursor = 0;
+    if (ma_sound_get_cursor_in_pcm_frames(&m_sound, &cursor) != MA_SUCCESS) {
+        return 0;
+    }
+    return static_cast<unsigned int>((cursor * 1000ULL) / sr);
+}
+
+void ISound::drop() {
+    stop();
+    delete this;
+}
+
+void ISound::stop() {
+    if (m_valid) {
+        ma_sound_stop(&m_sound);
+    }
+}
+
+#else
+
+#include <sndfile.h>
 
 static void CheckError(const char *msg) {
     ALCenum error;
@@ -251,3 +467,5 @@ void ISound::stop() {
     alSourceStop(m_source);
     CheckError("alSourceStop(m_source)/alSourcePause");
 }
+
+#endif

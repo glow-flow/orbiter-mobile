@@ -1,6 +1,8 @@
 
-find_package(OpenAL REQUIRED)
-find_library(LIBSNDFILE_LIBRARIES sndfile)
+if(NOT ANDROID AND NOT ORBITER_ANDROID)
+	find_package(OpenAL REQUIRED)
+	find_library(LIBSNDFILE_LIBRARIES sndfile)
+endif()
 
 add_library(XRSound_dll SHARED
 	DefaultSoundGroupPreSteps.cpp
@@ -31,12 +33,22 @@ target_include_directories(XRSound_dll PUBLIC
 	${CMAKE_CURRENT_SOURCE_DIR}/../Utils
 )
 
-target_link_libraries(XRSound_dll
-#	${ORBITER_LIB}
-	${ORBITER_SDK_LIB}
-	${OPENAL_LIBRARY}
-	${LIBSNDFILE_LIBRARIES}
-)
+if(ANDROID OR ORBITER_ANDROID)
+	target_link_libraries(XRSound_dll
+		${ORBITER_SDK_LIB}
+		Orbiter_server
+		log
+		dl
+		m
+	)
+else()
+	target_link_libraries(XRSound_dll
+	#	${ORBITER_LIB}
+		${ORBITER_SDK_LIB}
+		${OPENAL_LIBRARY}
+		${LIBSNDFILE_LIBRARIES}
+	)
+endif()
 
 add_dependencies(XRSound_dll
 	${OrbiterTgt}

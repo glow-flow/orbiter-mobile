@@ -34,15 +34,20 @@ jobs:
         with:
           ndk-version: r27c
 
+      - name: Build host-native meshc for cross-compilation
+        run: |
+          mkdir -p build
+          g++ -O2 -std=c++17 -ISrc/Orbiter Utils/meshc/meshc.cpp Utils/meshc/Mesh.cpp -o build/host-meshc
+
       - name: Configure Android arm64-v8a preset
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          cmake --preset android-arm64-release
+          cmake --preset android-arm64-release -DORBITER_HOST_MESHC=${{ github.workspace }}/build/host-meshc
 
-      - name: Build Stage 4 Android Core, OGLClient (GLES 3.2 + SDL2) & Vessels
+      - name: Build Stage 6 Android Core, OGLClient, DeltaGlider & XRSound (miniaudio)
         run: |
-          cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon OGLClient ShuttlePB ISS -j$(nproc)
+          cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon OGLClient ShuttlePB ISS DeltaGlider XRSound_dll -j$(nproc)
 
       - name: Verify ARM64 ELF binaries
         run: |

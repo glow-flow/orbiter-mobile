@@ -30,7 +30,7 @@
         "ORBITER_COPY_DATA": "OFF",
         "ORBITER_BUILD_UTILS": "OFF",
         "ORBITER_BUILD_ADDONS": "OFF",
-        "ORBITER_BUILD_XRSOUND": "OFF",
+        "ORBITER_BUILD_XRSOUND": "ON",
         "ORBITER_MAKE_DOC": "OFF",
         "ORBITER_MAKE_TESTS": "OFF"
       }

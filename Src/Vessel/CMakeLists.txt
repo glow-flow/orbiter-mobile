@@ -10,6 +10,7 @@ set(VESSEL_COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Common)
 # The individual vessel projects
 if(ANDROID OR ORBITER_ANDROID)
 	link_libraries(Orbiter_server log)
+	add_subdirectory(DeltaGlider)
 	add_subdirectory(ISS)
 	add_subdirectory(ShuttlePB)
 else()

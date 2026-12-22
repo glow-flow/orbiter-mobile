@@ -1,10 +1,59 @@
 #pragma once
 
 #include <stdio.h>
-#include <AL/al.h>
-#include <AL/alc.h>
 #include <unordered_map>
 #include <string>
+
+#ifdef __ANDROID__
+#include "miniaudio.h"
+#include <vector>
+#include <mutex>
+
+class ISound {
+public:
+    ISound(ma_engine *engine, const char *soundFileName, bool looped, bool paused);
+    ~ISound();
+    bool isValid() const { return m_valid; }
+    bool isFinished();
+    void setVolume(float vol);
+    void setIsLooped(bool looped);
+    void setIsPaused(bool paused);
+    void setPan(float pan);
+    float getPan();
+    bool setPlaybackSpeed(float speed);
+    float getPlaybackSpeed();
+    bool setPlayPosition(unsigned int pos);
+    unsigned int getPlayPosition();
+    void drop();
+    void stop();
+private:
+    ma_engine *m_engine;
+    ma_sound m_sound;
+    bool m_valid;
+    float m_pan;
+    float m_speed;
+};
+
+class ISoundEngine {
+public:
+    ISoundEngine();
+    ~ISoundEngine();
+    void drop();
+    ISound *play2D(const char *soundFileName, bool playLooped=false, bool startPaused=false, bool track=false);
+    const char *getDriverName();
+    unsigned int preload(const char *soundFileName);
+private:
+    void cleanupFinished();
+    bool m_Initialised;
+    ma_engine m_engine;
+    std::mutex m_mutex;
+    std::vector<ISound *> m_fireAndForget;
+};
+
+#else
+
+#include <AL/al.h>
+#include <AL/alc.h>
 
 class ISound {
 public:
@@ -40,3 +89,5 @@ private:
     ALCcontext *m_context;
     std::unordered_map<std::string, ALuint> m_buffers;
 };
+
+#endif

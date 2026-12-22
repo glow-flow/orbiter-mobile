@@ -76,9 +76,11 @@ add_custom_command(OUTPUT meshres_p1.h
 add_custom_target(DeltaGlider_Prerequisites
 	DEPENDS meshres.h meshres_vc.h meshres_p0.h meshres_p1.h
 )
-add_dependencies(DeltaGlider_Prerequisites
-	meshc
-)
+if(NOT ORBITER_HOST_MESHC)
+	add_dependencies(DeltaGlider_Prerequisites
+		meshc
+	)
+endif()
 
 add_custom_command(
 	TARGET DeltaGlider PRE_BUILD
