@@ -719,7 +719,9 @@ void OGLClient::clbkReleaseTexture (SURFHANDLE hTex)
 SURFHANDLE OGLClient::clbkLoadSurface (const char *fname, int flags)
 {
     printf("OGLClient::clbkLoadSurface %s\n", fname);
+#ifndef __ANDROID__
 	exit(-1);
+#endif
     return NULL;
 }
 
@@ -838,7 +840,9 @@ int OGLClient::clbkSetMeshMaterial (DEVMESHHANDLE hMesh, int matidx, const MATER
 int OGLClient::clbkMeshMaterial (DEVMESHHANDLE hMesh, int matidx, MATERIAL *mat)
 {
     printf("OGLClient::clbkMeshMaterial\n");
-exit(-1);
+#ifndef __ANDROID__
+	exit(-1);
+#endif
 	return 0;
 }
 

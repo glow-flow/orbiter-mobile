@@ -420,6 +420,36 @@ int main(int argc, char **argv) {
         return true;
     });
 
+    // 13. Startup/Scenario Manifest & Mali-G76 Shader Safety Invariants
+    pbt::RunProperty("Startup::ScenarioManifest_And_MaliShader_Invariants", cfg, st, [](pbt::Rng &rng, int i) {
+        using namespace orbiter_mission;
+        using namespace orbiter_career;
+        if (i == 0) {
+            // Every Quick Play mission & Career contract MUST have valid relative scenario path (no traversal, no .scn suffix)
+            for (int m = 0; m < kMissionCount; ++m) {
+                const char *sp = kMissions[m].scenarioPath;
+                if (!sp || std::strlen(sp) < 5) return false;
+                if (std::strstr(sp, "..") != nullptr || std::strstr(sp, ".scn") != nullptr) return false;
+            }
+            for (int c = 0; c < kContractCount; ++c) {
+                const auto &ct = kContracts[c];
+                if (ct.missionIndex < 0 || ct.missionIndex >= kMissionCount) return false;
+            }
+        }
+        // Randomized GLSL 330 -> GLES 3.00 translation must preserve clipPos pattern and never re-inject gl_Position.w
+        const std::string vs =
+            "#version 330 core\n"
+            "uniform mat4 u_ViewProjection; uniform mat4 u_Model;\n"
+            "layout(location=0) in vec3 a_Position; out float flogz;\n"
+            "void main(){ vec4 wp = u_Model * vec4(a_Position, 1.0); vec4 cp = u_ViewProjection * wp; "
+            "gl_Position = cp; flogz = max(1e-6, cp.w + " + std::to_string(rng.range_int(1, 9)) + ".0); }\n";
+        std::string gles = orbiter_shader::TranslateGLSLToGLES300(vs, false);
+        if (gles.find("#version 300 es") != 0) return false;
+        if (gles.find("gl_Position.w") != std::string::npos) return false;
+        if (orbiter_shader::TranslateGLSLToGLES300(gles, false) != gles) return false;
+        return true;
+    });
+
     std::printf("\nSummary: %d passed, %d failed (%d total randomized cases, seed=%llu)\n",
                 st.passed, st.failed, st.totalCases, (unsigned long long)cfg.seed);
     return (st.failed == 0) ? 0 : 1;

@@ -126,7 +126,9 @@ void CloudManager::RenderTile (int lvl, int hemisp, int ilat, int nlat, int ilng
 
 	if (range.tumin != 0 && range.tumax != 1) {
 		printf("tumin=%f tumax=%f tvmin=%f tvmax=%f\n",range.tumin,range.tumax,range.tvmin,range.tvmax);
+#ifndef __ANDROID__
 		exit(-1);
+#endif
 	}
 	
 	Renderer::Bind(tileShader);

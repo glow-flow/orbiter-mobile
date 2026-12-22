@@ -252,25 +252,16 @@ void PushRenderTarget(OGLTexture *tex) {
         switch(glCheckFramebufferStatus(GL_FRAMEBUFFER))
         {
             case GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT:
-                printf("SetAsTarget: glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT\n");
-                abort();
-                exit(-1);
             case GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER:
-                printf("SetAsTarget: glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER\n");
-                abort();
-                exit(-1);
             case GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER:
-                printf("SetAsTarget: glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER\n");
-                abort();
-                exit(-1);
             case GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT:
-                printf("SetAsTarget: glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT\n");
-                abort();
-                exit(-1);
             case GL_FRAMEBUFFER_UNSUPPORTED:
-                printf("SetAsTarget: glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_UNSUPPORTED\n");
+                printf("SetAsTarget: incomplete framebuffer status 0x%x\n", glCheckFramebufferStatus(GL_FRAMEBUFFER));
+#ifndef __ANDROID__
                 abort();
                 exit(-1);
+#endif
+                break;
             case GL_FRAMEBUFFER_COMPLETE:
                 break;
         }
