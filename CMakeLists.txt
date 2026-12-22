@@ -60,11 +60,7 @@ if(ANDROID OR ORBITER_ANDROID)
 	set(SDL_STATIC OFF CACHE BOOL "" FORCE)
 	set(SDL_TEST OFF CACHE BOOL "" FORCE)
 	set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
-	set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
-	set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
-	set(SDL_POWER OFF CACHE BOOL "" FORCE)
-	set(SDL_LOCALE OFF CACHE BOOL "" FORCE)
-	set(SDL_MISC OFF CACHE BOOL "" FORCE)
+	# Keep SDL_HIDAPI, SDL_SENSOR, SDL_HAPTIC ON because SDLActivity.java invokes their JNI methods unconditionally on startup
 	FetchContent_Declare(SDL2 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-2.30.10 GIT_SHALLOW TRUE)
 	FetchContent_MakeAvailable(SDL2)
 
