@@ -354,11 +354,11 @@ int main(int argc, char **argv) {
     });
 
     // 12. Career Mode, Pilot License Progression & Smart Autopilot Assist bounds (Fase 2)
-    pbt::check("CareerAndAutopilot::License_Rewards_SmartAssist_Bounds", cfg, st, [&](pbt::Rng &rng) {
+    pbt::RunProperty("CareerAndAutopilot::License_Rewards_SmartAssist_Bounds", cfg, st, [](pbt::Rng &rng, int i) {
         using namespace orbiter_career;
 
         // Deterministic invariants on first iteration
-        if (st.totalCases == 11 * cfg.iterations) {
+        if (i == 0) {
             if (GetLicenseTier(-500) != 0 || GetLicenseTier(0) != 0) return false;
             if (GetLicenseTier(350) != 1 || GetLicenseTier(900) != 2) return false;
             if (GetLicenseTier(1800) != 3 || GetLicenseTier(3000) != 4) return false;
