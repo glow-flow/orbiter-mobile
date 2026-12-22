@@ -338,7 +338,7 @@ int main(int argc, char **argv) {
         double fuel = rng.range_double(-20.0, 140.0);
         double maxG = rng.range_double(-1.0, 15.0);
         double vtd  = rng.range_double(-10.0, 20.0);
-        bool hard   = rng.chance(0.2);
+        bool hard   = (rng.range_double(0.0, 1.0) < 0.2);
 
         auto res = EvaluateMissionScore(static_cast<MissionId>(mid), elapsed, fuel, maxG, vtd, hard);
         if (res.score < 0 || res.score > 1000) return false;
