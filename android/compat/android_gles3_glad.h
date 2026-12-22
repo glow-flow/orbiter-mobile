@@ -66,6 +66,34 @@ extern "C" {
 #define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 #endif
 
+#ifndef GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER
+#define GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER 0x8CDB
+#endif
+#ifndef GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER
+#define GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER 0x8CDC
+#endif
+#ifndef GL_READ_ONLY
+#define GL_READ_ONLY 0x88B8
+#endif
+#ifndef GL_WRITE_ONLY
+#define GL_WRITE_ONLY 0x88B9
+#endif
+#ifndef GL_READ_WRITE
+#define GL_READ_WRITE 0x88BA
+#endif
+
+// GLES 3.2 core uses glMapBufferRange instead of desktop glMapBuffer.
+static inline void* glMapBuffer(GLenum target, GLenum access) {
+    GLint size = 0;
+    glGetBufferParameteriv(target, GL_BUFFER_SIZE, &size);
+    if (size <= 0) return NULL;
+    GLbitfield flags = 0;
+    if (access == GL_READ_ONLY) flags = GL_MAP_READ_BIT;
+    else if (access == GL_WRITE_ONLY) flags = GL_MAP_WRITE_BIT;
+    else flags = GL_MAP_READ_BIT | GL_MAP_WRITE_BIT;
+    return glMapBufferRange(target, 0, (GLsizeiptr)size, flags);
+}
+
 // GLES 3.2 symbols are linked directly from libGLESv3.so on Android.
 static inline int gladLoadGL(void) {
     return 1;
