@@ -46,9 +46,11 @@ struct my_markdown : public imgui_md
 
 	void open_url() const override
 	{
+#ifndef __ANDROID__
         char cmd[256];
-        sprintf(cmd, "xdg-open %s", m_href.c_str());
+        snprintf(cmd, sizeof(cmd), "xdg-open %s", m_href.c_str());
         system(cmd);
+#endif
 	}
 
 	bool get_image(image_info& nfo) const override
@@ -156,7 +158,11 @@ void DlgLaunchpad::Show() {
 
         auto *viewport = ImGui::GetMainViewport();
         ImVec2 s = viewport->Size;
+#ifdef __ANDROID__
+        ImVec2 size{s.x * 0.94f, s.y * 0.90f};
+#else
         ImVec2 size{s.x * 0.8f, s.y * 0.8f};
+#endif
         ImGui::SetNextWindowSize(size);
         ImGui::SetNextWindowViewport(viewport->ID);
         ImVec2 center = ImGui::GetMainViewport()->GetCenter();
@@ -193,7 +199,12 @@ void DlgLaunchpad::DrawScenarios() {
     ImGui::SameLine();
     ImGui::BeginChild("ChildR", ImVec2(sz2, ImGui::GetContentRegionAvail().y), true, window_flags);
     if(!m_SelectedScenario.empty()) {
-        if(ImGui::Button(ICON_FA_PLAY_CIRCLE" Launch scenario")) {
+#ifdef __ANDROID__
+        bool launchClicked = ImGui::Button(ICON_FA_PLAY_CIRCLE" Launch scenario", ImVec2(ImGui::GetContentRegionAvail().x, 96.0f));
+#else
+        bool launchClicked = ImGui::Button(ICON_FA_PLAY_CIRCLE" Launch scenario");
+#endif
+        if(launchClicked) {
             char cbuf[256];
             sprintf(cbuf, "%s", m_SelectedScenario.c_str());
             cbuf[strlen(cbuf)-4]='\0';
@@ -372,6 +383,7 @@ bool alphanum_sort (fs::path &i, fs::path &j) {
 }
 
 void DlgLaunchpad::DrawDir(const char *path) {
+    if (!path || !fs::exists(path)) return;
     std::vector<fs::path> directories;
     for (auto &file : fs::directory_iterator(path)) {
         if(file.path() != "." && file.path() != "..") {
@@ -384,7 +396,11 @@ void DlgLaunchpad::DrawDir(const char *path) {
     std::sort(directories.begin(), directories.end(), alphanum_sort);
     for(auto &p: directories) {
         const bool is_selected = m_SelectedDirectory == p;
-        ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_OpenOnArrow;//ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+#ifdef __ANDROID__
+        ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_SpanAvailWidth;
+#else
+        ImGuiTreeNodeFlags node_flags = ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_OpenOnArrow;
+#endif
         if(is_selected) node_flags |= ImGuiTreeNodeFlags_Selected;
         
         bool clicked = false;
@@ -433,6 +449,10 @@ void DlgLaunchpad::DrawVisualEffects() {
 
 void DlgLaunchpad::DrawModules() {
     std::vector<std::string> moduleFiles;
+    if (!fs::exists("Modules/Plugin")) {
+        ImGui::TextDisabled("No optional plugin modules directory found.");
+        return;
+    }
 
     for (auto &file : fs::directory_iterator("Modules/Plugin")) {
         if(file.path().extension() == ".so") {

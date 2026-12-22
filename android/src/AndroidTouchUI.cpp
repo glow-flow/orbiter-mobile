@@ -8,9 +8,11 @@
 #include "VesselAPI.h"
 #include <imgui/imgui.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 extern Orbiter *g_pOrbiter;
 
@@ -20,6 +22,27 @@ namespace {
 
 constexpr const char *LOG_TAG = "OrbiterTouchUI";
 
+struct Rect {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    bool Contains(float px, float py) const {
+        return px >= x && px <= (x + w) && py >= y && py <= (y + h);
+    }
+    ImVec2 Min() const { return ImVec2(x, y); }
+    ImVec2 Max() const { return ImVec2(x + w, y + h); }
+    ImVec2 Center() const { return ImVec2(x + w * 0.5f, y + h * 0.5f); }
+};
+
+enum class FingerRole {
+    None,
+    World,
+    ImGui,
+    ThrottleSlider,
+    VirtualStick,
+    RollLeft,
+    RollRight,
+    HudButton
+};
+
 struct FingerTrack {
     bool active = false;
     SDL_FingerID id = 0;
@@ -27,26 +50,189 @@ struct FingerTrack {
     float startY = 0.0f;
     float x = 0.0f;
     float y = 0.0f;
-    bool capturedByImGui = false;
+    FingerRole role = FingerRole::None;
     bool draggingCamera = false;
+    bool wasInPinch = false;
 };
 
-constexpr int MAX_FINGERS = 4;
+constexpr int MAX_FINGERS = 6;
 FingerTrack g_fingers[MAX_FINGERS];
 
 bool g_pinchActive = false;
 float g_lastPinchDist = 0.0f;
 bool g_shouldClose = false;
 bool g_overlayVisible = true;
+bool g_sysDrawerOpen = false;
+bool g_fineRcs = false;
+bool g_wheelBrake = false;
 bool g_gamepadSubsysInit = false;
 SDL_GameController *g_controller = nullptr;
 
-// Virtual stick state (range -1..+1)
+// Edge-trigger tracking so neutral gamepad sticks/triggers never clobber autopilot navmodes
+bool g_gamepadAttActive = false;
+bool g_r2Active = false;
+bool g_l2Active = false;
+
+// Virtual stick & throttle state (dual-thumb native multi-touch)
 float g_stickX = 0.0f;
 float g_stickY = 0.0f;
 bool g_stickActive = false;
-int g_rollCmd = 0; // -1 left, 0 none, +1 right
+int g_rollCmd = 0;      // -1 left/back, 0 none, +1 right/fwd
 int g_throttleMode = 0; // 0 = Main, 1 = Hover, 2 = Retro
+bool g_wasStickOrRoll = false;
+bool g_bgAutoPaused = false;
+
+// Computed ergonomic HUD layout for current screen resolution (409 PPI RN10S friendly)
+struct HudLayout {
+    float screenW = 1920.0f;
+    float screenH = 1080.0f;
+    float uiScale = 1.8f;
+
+    Rect btnToggle; // HIDE / CTRL
+    Rect btnSys;    // SYS drawer toggle
+
+    // Top bar buttons
+    static constexpr int TOP_BTN_COUNT = 12;
+    Rect topBtns[TOP_BTN_COUNT];
+
+    // Left throttle cluster
+    Rect thrPanel;
+    Rect thrModeBtn;
+    Rect thrSlider;
+    Rect thrMaxBtn;
+    Rect thrCutBtn;
+
+    // Right virtual stick cluster
+    Rect stickPanel;
+    Rect rollLeftBtn;
+    Rect rollRightBtn;
+    Rect fineBtn;
+    Rect stickPad;
+
+    // SYS drawer buttons (when open)
+    static constexpr int SYS_BTN_COUNT = 8;
+    Rect sysPanel;
+    Rect sysBtns[SYS_BTN_COUNT];
+};
+
+HudLayout g_layout;
+
+void NotifyAudioBackground(bool paused) {
+    using BgFn = void (*)(bool);
+    static BgFn fn = reinterpret_cast<BgFn>(dlsym(RTLD_DEFAULT, "orbiter_xrsound_set_background_paused"));
+    if (!fn) {
+        fn = reinterpret_cast<BgFn>(dlsym(RTLD_DEFAULT, "orbiter_xrsound_set_background_paused"));
+    }
+    if (fn) {
+        fn(paused);
+    }
+}
+
+void GetScreenSize(GUIManager *gui, float &w, float &h) {
+    int iw = 0, ih = 0;
+    if (gui && gui->hRenderWnd) {
+        SDL_GetWindowSize(reinterpret_cast<SDL_Window *>(gui->hRenderWnd), &iw, &ih);
+    }
+    if (iw <= 0 || ih <= 0) {
+        iw = g_pOrbiter ? static_cast<int>(g_pOrbiter->ViewW()) : 1920;
+        ih = g_pOrbiter ? static_cast<int>(g_pOrbiter->ViewH()) : 1080;
+    }
+    w = static_cast<float>(iw > 0 ? iw : 1920);
+    h = static_cast<float>(ih > 0 ? ih : 1080);
+}
+
+void ComputeLayout(float w, float h) {
+    g_layout.screenW = w;
+    g_layout.screenH = h;
+    // On 2400x1080 (6.43" 409 PPI), h/540 = 2.0 -> buttons ~92-116px (~5.8-7.2mm), stick ~340px (~21mm)
+    const float s = std::clamp(h / 540.0f, 1.0f, 2.35f);
+    g_layout.uiScale = s;
+
+    // Safe area margins clearing punch-hole cutout, AMOLED rounded corners & Android 13 edge gestures
+    const float safeL = 42.0f * s;
+    const float safeR = 42.0f * s;
+    const float safeT = 14.0f * s;
+    const float safeB = 22.0f * s;
+    const float gap = 6.0f * s;
+
+    // Top-right persistent toggle pills: [SYS] [HIDE/CTRL]
+    const float pillH = 44.0f * s;
+    const float toggleW = 64.0f * s;
+    const float sysW = 58.0f * s;
+    g_layout.btnToggle = {w - safeR - toggleW, safeT, toggleW, pillH};
+    g_layout.btnSys    = {g_layout.btnToggle.x - gap - sysW, safeT, sysW, pillH};
+
+    // Top Flight Bar (12 compact aerospace buttons centered in remaining top width)
+    const float topAvailW = (g_layout.btnSys.x - gap) - safeL;
+    const float btnH = 44.0f * s;
+    const float weights[HudLayout::TOP_BTN_COUNT] = {
+        1.0f, 1.0f, 1.0f, 1.0f, 1.0f, // KILL, PRO, RET, NML, HLVL
+        1.35f,                         // RCS:ROT / LIN / AERO
+        0.95f, 0.95f,                  // CAM, HUD
+        0.80f, 1.05f, 0.80f,           // T-, 1x, T+
+        1.15f                          // PAUSE/PLAY
+    };
+    float totalWeight = 0.0f;
+    for (float wt : weights) totalWeight += wt;
+    const float totalGaps = gap * (HudLayout::TOP_BTN_COUNT - 1);
+    const float unitW = std::min(58.0f * s, std::max(32.0f * s, (topAvailW - totalGaps) / totalWeight));
+    float barW = unitW * totalWeight + totalGaps;
+    float curX = safeL + std::max(0.0f, (topAvailW - barW) * 0.5f);
+    for (int i = 0; i < HudLayout::TOP_BTN_COUNT; ++i) {
+        float bw = unitW * weights[i];
+        g_layout.topBtns[i] = {curX, safeT, bw, btnH};
+        curX += bw + gap;
+    }
+
+    // Left Panel: Vertical Throttle (Main / Hover / Retro)
+    const float thrW = 62.0f * s;
+    const float thrBtnH = 40.0f * s;
+    const float thrSliderH = std::clamp(h * 0.34f, 140.0f * s, 210.0f * s);
+    const float thrPad = 8.0f * s;
+    const float thrTotalH = thrPad * 2.0f + thrBtnH * 3.0f + thrSliderH + gap * 3.0f;
+    const float thrX = safeL;
+    const float thrY = h - safeB - thrTotalH;
+    g_layout.thrPanel   = {thrX, thrY, thrW + thrPad * 2.0f, thrTotalH};
+    g_layout.thrModeBtn = {thrX + thrPad, thrY + thrPad, thrW, thrBtnH};
+    g_layout.thrSlider  = {thrX + thrPad, g_layout.thrModeBtn.y + thrBtnH + gap, thrW, thrSliderH};
+    g_layout.thrMaxBtn  = {thrX + thrPad, g_layout.thrSlider.y + thrSliderH + gap, thrW, thrBtnH};
+    g_layout.thrCutBtn  = {thrX + thrPad, g_layout.thrMaxBtn.y + thrBtnH + gap, thrW, thrBtnH};
+
+    // Right Panel: Virtual 6-DOF Attitude / Translation Stick + Roll/Fwd-Back + FINE 10%
+    const float padSize = std::clamp(h * 0.31f, 150.0f * s, 185.0f * s);
+    const float rBtnH = 42.0f * s;
+    const float rPad = 8.0f * s;
+    const float panelW = padSize + rPad * 2.0f;
+    const float panelH = padSize + rBtnH + gap + rPad * 2.0f;
+    const float rX = w - safeR - panelW;
+    const float rY = h - safeB - panelH;
+    g_layout.stickPanel = {rX, rY, panelW, panelH};
+
+    const float subBtnW = (padSize - gap * 2.0f) / 3.0f;
+    g_layout.rollLeftBtn  = {rX + rPad, rY + rPad, subBtnW, rBtnH};
+    g_layout.fineBtn      = {rX + rPad + subBtnW + gap, rY + rPad, subBtnW, rBtnH};
+    g_layout.rollRightBtn = {rX + rPad + (subBtnW + gap) * 2.0f, rY + rPad, subBtnW, rBtnH};
+    g_layout.stickPad     = {rX + rPad, rY + rPad + rBtnH + gap, padSize, padSize};
+
+    // SYS Drawer (DeltaGlider & cockpit systems: 2x4 grid below top-right pills)
+    const float sysCellW = 74.0f * s;
+    const float sysCellH = 44.0f * s;
+    const float sysWTotal = sysCellW * 2.0f + gap + rPad * 2.0f;
+    const float sysHTotal = sysCellH * 4.0f + gap * 3.0f + rPad * 2.0f;
+    const float sx = w - safeR - sysWTotal;
+    const float sy = safeT + pillH + gap;
+    g_layout.sysPanel = {sx, sy, sysWTotal, sysHTotal};
+    for (int i = 0; i < HudLayout::SYS_BTN_COUNT; ++i) {
+        int col = i % 2;
+        int row = i / 2;
+        g_layout.sysBtns[i] = {
+            sx + rPad + col * (sysCellW + gap),
+            sy + rPad + row * (sysCellH + gap),
+            sysCellW,
+            sysCellH
+        };
+    }
+}
 
 int FindFinger(SDL_FingerID id) {
     for (int i = 0; i < MAX_FINGERS; ++i) {
@@ -67,31 +253,25 @@ int AllocFinger(SDL_FingerID id) {
     return -1;
 }
 
+bool HasActiveRole(FingerRole role) {
+    for (int i = 0; i < MAX_FINGERS; ++i) {
+        if (g_fingers[i].active && g_fingers[i].role == role) return true;
+    }
+    return false;
+}
+
 int CountWorldFingers(int &idxA, int &idxB) {
     int count = 0;
     idxA = -1;
     idxB = -1;
     for (int i = 0; i < MAX_FINGERS; ++i) {
-        if (g_fingers[i].active && !g_fingers[i].capturedByImGui) {
+        if (g_fingers[i].active && g_fingers[i].role == FingerRole::World) {
             if (count == 0) idxA = i;
             else if (count == 1) idxB = i;
             ++count;
         }
     }
     return count;
-}
-
-void GetScreenSize(GUIManager *gui, float &w, float &h) {
-    int iw = 0, ih = 0;
-    if (gui && gui->hRenderWnd) {
-        SDL_GetWindowSize(reinterpret_cast<SDL_Window *>(gui->hRenderWnd), &iw, &ih);
-    }
-    if (iw <= 0 || ih <= 0) {
-        iw = g_pOrbiter ? static_cast<int>(g_pOrbiter->ViewW()) : 1920;
-        ih = g_pOrbiter ? static_cast<int>(g_pOrbiter->ViewH()) : 1080;
-    }
-    w = static_cast<float>(iw > 0 ? iw : 1920);
-    h = static_cast<float>(ih > 0 ? ih : 1080);
 }
 
 void SendKeyTap(unsigned int oapiKey) {
@@ -101,13 +281,14 @@ void SendKeyTap(unsigned int oapiKey) {
 }
 
 void StepTimeWarp(bool faster) {
-    double cur = oapiGetTimeAcceleration();
+    double cur = std::max(oapiGetTimeAcceleration(), 1e-6);
     static constexpr double kWarps[] = {0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0};
     constexpr int kCount = static_cast<int>(sizeof(kWarps) / sizeof(kWarps[0]));
     int best = 1;
     double bestDiff = 1e18;
+    double logCur = std::log10(cur);
     for (int i = 0; i < kCount; ++i) {
-        double d = std::fabs(cur - kWarps[i]);
+        double d = std::fabs(logCur - std::log10(kWarps[i]));
         if (d < bestDiff) {
             bestDiff = d;
             best = i;
@@ -117,31 +298,61 @@ void StepTimeWarp(bool faster) {
     oapiSetTimeAcceleration(kWarps[next]);
 }
 
+void ZeroRcsForMode(VESSEL *v, int attMode) {
+    if (!v) return;
+    if (attMode == 1) {
+        v->SetThrusterGroupLevel(THGROUP_ATT_PITCHUP, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_PITCHDOWN, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_YAWRIGHT, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_YAWLEFT, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_BANKRIGHT, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_BANKLEFT, 0.0);
+    } else if (attMode == 2) {
+        v->SetThrusterGroupLevel(THGROUP_ATT_UP, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_DOWN, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_RIGHT, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_LEFT, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_FORWARD, 0.0);
+        v->SetThrusterGroupLevel(THGROUP_ATT_BACK, 0.0);
+    }
+}
+
 void CycleAttitudeMode(VESSEL *v) {
     if (!v) return;
     OBJHANDLE h = v->GetHandle();
     int mode = oapiGetAttitudeMode(h);
-    int next = (mode + 1) % 3; // 0=OFF -> 1=ROT -> 2=LIN -> 0=OFF
+    ZeroRcsForMode(v, mode);
+    int next = (mode + 1) % 3; // 0=OFF(AERO) -> 1=ROT -> 2=LIN -> 0=OFF
     oapiSetAttitudeMode(h, next);
 }
 
-float ApplyDeadzone(Sint16 raw, float dz = 0.16f) {
-    float v = static_cast<float>(raw) / 32767.0f;
-    if (std::fabs(v) < dz) return 0.0f;
-    float sign = (v < 0.0f) ? -1.0f : 1.0f;
-    return sign * (std::fabs(v) - dz) / (1.0f - dz);
+float ShapeResponse(float raw, float deadzone) {
+    float mag = std::fabs(raw);
+    if (mag <= deadzone) return 0.0f;
+    float norm = std::clamp((mag - deadzone) / (1.0f - deadzone), 0.0f, 1.0f);
+    // Exponential curve (pow 2.2) gives fine precision near center for docking
+    float curved = std::pow(norm, 2.2f);
+    return (raw < 0.0f) ? -curved : curved;
+}
+
+float ApplyGamepadDeadzone(Sint16 raw, float dz = 0.14f) {
+    return ShapeResponse(static_cast<float>(raw) / 32767.0f, dz);
 }
 
 void ApplyAttitudeAxes(VESSEL *v, float pitchCmd, float yawCmd, float rollCmd) {
     if (!v) return;
+    const float scale = g_fineRcs ? 0.10f : 1.0f;
+    pitchCmd *= scale;
+    yawCmd   *= scale;
+    rollCmd  *= scale;
+
     int attMode = oapiGetAttitudeMode(v->GetHandle());
     if (attMode == 0) {
-        if (std::fabs(pitchCmd) > 0.01f || std::fabs(yawCmd) > 0.01f || std::fabs(rollCmd) > 0.01f) {
-            oapiSetAttitudeMode(v->GetHandle(), 1);
-            attMode = 1;
-        } else {
-            return;
-        }
+        // RCS:OFF -> Drive atmospheric aerodynamic control surfaces (DeltaGlider/Shuttle reentry & runway landing)
+        v->SetControlSurfaceLevel(AIRCTRL_ELEVATOR, static_cast<double>(pitchCmd));
+        v->SetControlSurfaceLevel(AIRCTRL_AILERON,  static_cast<double>(yawCmd));
+        v->SetControlSurfaceLevel(AIRCTRL_RUDDER,   static_cast<double>(rollCmd));
+        return;
     }
 
     if (attMode == 1) {
@@ -161,6 +372,141 @@ void ApplyAttitudeAxes(VESSEL *v, float pitchCmd, float yawCmd, float rollCmd) {
         v->SetThrusterGroupLevel(THGROUP_ATT_FORWARD, rollCmd > 0.0f ? rollCmd : 0.0);
         v->SetThrusterGroupLevel(THGROUP_ATT_BACK,    rollCmd < 0.0f ? -rollCmd : 0.0);
     }
+}
+
+THGROUP_TYPE ActiveThrottleGroup() {
+    static constexpr THGROUP_TYPE kGroups[3] = {THGROUP_MAIN, THGROUP_HOVER, THGROUP_RETRO};
+    return kGroups[g_throttleMode % 3];
+}
+
+void UpdateThrottleFromY(VESSEL *v, float py) {
+    if (!v) return;
+    float t = 1.0f - (py - g_layout.thrSlider.y) / std::max(g_layout.thrSlider.h, 1.0f);
+    t = std::clamp(t, 0.0f, 1.0f);
+    v->SetThrusterGroupLevel(ActiveThrottleGroup(), static_cast<double>(t));
+}
+
+void UpdateStickFromPos(float px, float py) {
+    ImVec2 c = g_layout.stickPad.Center();
+    float r = g_layout.stickPad.w * 0.45f;
+    float dx = (px - c.x) / std::max(r, 1.0f);
+    float dy = (py - c.y) / std::max(r, 1.0f);
+    float len = std::sqrt(dx * dx + dy * dy);
+    if (len > 1.0f) {
+        dx /= len;
+        dy /= len;
+    }
+    g_stickX = dx;
+    g_stickY = dy;
+}
+
+bool HandleHudTap(VESSEL *v, float px, float py) {
+    // 1. Always-available toggle pills
+    if (g_layout.btnToggle.Contains(px, py)) {
+        g_overlayVisible = !g_overlayVisible;
+        if (!g_overlayVisible) g_sysDrawerOpen = false;
+        return true;
+    }
+    if (g_layout.btnSys.Contains(px, py)) {
+        g_sysDrawerOpen = !g_sysDrawerOpen;
+        return true;
+    }
+
+    // 2. SYS Drawer buttons (when open)
+    if (g_sysDrawerOpen && g_layout.sysPanel.Contains(px, py)) {
+        if (g_layout.sysBtns[0].Contains(px, py)) {
+            SendKeyTap(OAPI_KEY_G); // Landing Gear
+        } else if (g_layout.sysBtns[1].Contains(px, py)) {
+            SendKeyTap(OAPI_KEY_B); // Airbrake
+        } else if (g_layout.sysBtns[2].Contains(px, py)) {
+            g_wheelBrake = !g_wheelBrake;
+            if (v) v->SetWheelbrakeLevel(g_wheelBrake ? 1.0 : 0.0, 0, true);
+        } else if (g_layout.sysBtns[3].Contains(px, py)) {
+            SendKeyTap(OAPI_KEY_F8); // Cockpit Mode (Glass/2D/VC)
+        } else if (g_layout.sysBtns[4].Contains(px, py)) {
+            if (v) {
+                double trim = std::clamp(v->GetControlSurfaceLevel(AIRCTRL_ELEVATORTRIM) + 0.1, -1.0, 1.0);
+                v->SetControlSurfaceLevel(AIRCTRL_ELEVATORTRIM, trim);
+            }
+        } else if (g_layout.sysBtns[5].Contains(px, py)) {
+            if (v) {
+                double trim = std::clamp(v->GetControlSurfaceLevel(AIRCTRL_ELEVATORTRIM) - 0.1, -1.0, 1.0);
+                v->SetControlSurfaceLevel(AIRCTRL_ELEVATORTRIM, trim);
+            }
+        } else if (g_layout.sysBtns[6].Contains(px, py)) {
+            if (v) v->Undock(0);
+        } else if (g_layout.sysBtns[7].Contains(px, py)) {
+            SendKeyTap(OAPI_KEY_F4); // Orbiter Menu Dialog
+        }
+        return true;
+    }
+
+    if (!g_overlayVisible) return false;
+
+    // 3. Top Flight Bar
+    static constexpr int kNavModes[5] = {
+        NAVMODE_KILLROT, NAVMODE_PROGRADE, NAVMODE_RETROGRADE, NAVMODE_NORMAL, NAVMODE_HLEVEL
+    };
+    for (int i = 0; i < 5; ++i) {
+        if (g_layout.topBtns[i].Contains(px, py)) {
+            if (v) v->ToggleNavmode(kNavModes[i]);
+            return true;
+        }
+    }
+    if (g_layout.topBtns[5].Contains(px, py)) {
+        CycleAttitudeMode(v);
+        return true;
+    }
+    if (g_layout.topBtns[6].Contains(px, py)) {
+        SendKeyTap(OAPI_KEY_F1); // Camera view
+        return true;
+    }
+    if (g_layout.topBtns[7].Contains(px, py)) {
+        SendKeyTap(OAPI_KEY_H); // HUD mode
+        return true;
+    }
+    if (g_layout.topBtns[8].Contains(px, py)) {
+        StepTimeWarp(false);
+        return true;
+    }
+    if (g_layout.topBtns[9].Contains(px, py)) {
+        oapiSetTimeAcceleration(1.0);
+        return true;
+    }
+    if (g_layout.topBtns[10].Contains(px, py)) {
+        StepTimeWarp(true);
+        return true;
+    }
+    if (g_layout.topBtns[11].Contains(px, py)) {
+        oapiSetPause(!oapiGetPause());
+        return true;
+    }
+
+    // 4. Throttle cluster buttons
+    if (g_layout.thrModeBtn.Contains(px, py)) {
+        g_throttleMode = (g_throttleMode + 1) % 3;
+        return true;
+    }
+    if (g_layout.thrMaxBtn.Contains(px, py)) {
+        if (v) v->SetThrusterGroupLevel(ActiveThrottleGroup(), 1.0);
+        return true;
+    }
+    if (g_layout.thrCutBtn.Contains(px, py)) {
+        if (v) {
+            v->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
+            v->SetThrusterGroupLevel(THGROUP_HOVER, 0.0);
+            v->SetThrusterGroupLevel(THGROUP_RETRO, 0.0);
+        }
+        return true;
+    }
+
+    // 5. FINE 10% RCS toggle
+    if (g_layout.fineBtn.Contains(px, py)) {
+        g_fineRcs = !g_fineRcs;
+        return true;
+    }
+
+    return false;
 }
 
 void OpenFirstController() {
@@ -183,21 +529,53 @@ void UpdateGamepad() {
     VESSEL *v = oapiGetFocusInterface();
     if (!v) return;
 
-    float lx = ApplyDeadzone(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_LEFTX));
-    float ly = ApplyDeadzone(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_LEFTY));
-    float rx = ApplyDeadzone(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_RIGHTX));
+    float lx = ApplyGamepadDeadzone(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_LEFTX));
+    float ly = ApplyGamepadDeadzone(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_LEFTY));
+    float rx = ApplyGamepadDeadzone(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_RIGHTX));
     float r2 = static_cast<float>(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) / 32767.0f;
     float l2 = static_cast<float>(SDL_GameControllerGetAxis(g_controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT)) / 32767.0f;
 
+    // Edge-triggered attitude update: NEVER overwrite active autopilot navmodes when stick is neutral
     if (!g_stickActive && g_rollCmd == 0) {
-        ApplyAttitudeAxes(v, -ly, lx, rx);
+        bool anyAxis = (std::fabs(lx) > 0.001f || std::fabs(ly) > 0.001f || std::fabs(rx) > 0.001f);
+        if (anyAxis) {
+            ApplyAttitudeAxes(v, -ly, lx, rx);
+            g_gamepadAttActive = true;
+        } else if (g_gamepadAttActive) {
+            ApplyAttitudeAxes(v, 0.0f, 0.0f, 0.0f);
+            g_gamepadAttActive = false;
+        }
     }
+
+    // Mutually exclusive, edge-triggered Main/Retro triggers
     if (r2 > 0.05f) {
+        if (g_l2Active) {
+            v->SetThrusterGroupLevel(THGROUP_RETRO, 0.0);
+            g_l2Active = false;
+        }
         v->SetThrusterGroupLevel(THGROUP_MAIN, std::clamp(static_cast<double>(r2), 0.0, 1.0));
+        g_r2Active = true;
+    } else if (g_r2Active) {
+        v->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
+        g_r2Active = false;
     }
-    if (l2 > 0.05f) {
+
+    if (l2 > 0.05f && !g_r2Active) {
         v->SetThrusterGroupLevel(THGROUP_RETRO, std::clamp(static_cast<double>(l2), 0.0, 1.0));
+        g_l2Active = true;
+    } else if (g_l2Active) {
+        v->SetThrusterGroupLevel(THGROUP_RETRO, 0.0);
+        g_l2Active = false;
     }
+}
+
+void DrawHudButton(ImDrawList *dl, const Rect &r, const char *label, ImU32 bgCol, ImU32 borderCol, ImU32 textCol = IM_COL32(235, 244, 255, 255)) {
+    const float rounding = 7.0f * g_layout.uiScale;
+    dl->AddRectFilled(r.Min(), r.Max(), bgCol, rounding);
+    dl->AddRect(r.Min(), r.Max(), borderCol, rounding, 0, 1.5f);
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    ImVec2 tp(r.x + (r.w - ts.x) * 0.5f, r.y + (r.h - ts.y) * 0.5f);
+    dl->AddText(tp, textCol, label);
 }
 
 } // namespace
@@ -214,7 +592,11 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
 
     float screenW = 1920.0f, screenH = 1080.0f;
     GetScreenSize(gui, screenW, screenH);
+    ComputeLayout(screenW, screenH);
+
     ImGuiIO &io = ImGui::GetIO();
+    VESSEL *focusVessel = oapiGetFocusInterface();
+    const bool inFlight = (focusVessel != nullptr);
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
@@ -224,6 +606,22 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
                 g_shouldClose = true;
                 break;
 
+            case SDL_APP_WILLENTERBACKGROUND:
+                NotifyAudioBackground(true);
+                if (inFlight && !oapiGetPause()) {
+                    oapiSetPause(true);
+                    g_bgAutoPaused = true;
+                }
+                break;
+
+            case SDL_APP_DIDENTERFOREGROUND:
+                NotifyAudioBackground(false);
+                if (g_bgAutoPaused) {
+                    oapiSetPause(false);
+                    g_bgAutoPaused = false;
+                }
+                break;
+
             case SDL_WINDOWEVENT:
                 if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
                     ev.window.event == SDL_WINDOWEVENT_RESIZED) {
@@ -231,6 +629,7 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
                         gui->framebuffer_size_callback(gui->hRenderWnd, ev.window.data1, ev.window.data2);
                     }
                     GetScreenSize(gui, screenW, screenH);
+                    ComputeLayout(screenW, screenH);
                 }
                 break;
 
@@ -268,6 +667,9 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
                     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
                         StepTimeWarp(true);
                         break;
+                    case SDL_CONTROLLER_BUTTON_BACK:
+                        g_fineRcs = !g_fineRcs;
+                        break;
                     case SDL_CONTROLLER_BUTTON_START:
                         oapiSetPause(!oapiGetPause());
                         break;
@@ -280,24 +682,68 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
             case SDL_FINGERDOWN: {
                 float px = ev.tfinger.x * screenW;
                 float py = ev.tfinger.y * screenH;
-                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
                 int slot = AllocFinger(ev.tfinger.fingerId);
-                if (slot >= 0) {
-                    g_fingers[slot].startX = px;
-                    g_fingers[slot].startY = py;
-                    g_fingers[slot].x = px;
-                    g_fingers[slot].y = py;
-                    // Feed primary finger to Dear ImGui
+                if (slot < 0) break;
+
+                g_fingers[slot].startX = px;
+                g_fingers[slot].startY = py;
+                g_fingers[slot].x = px;
+                g_fingers[slot].y = py;
+
+                // 1. Native Dual-Thumb Flight HUD Hit-Test (ZERO ImGui single-mouse conflict!)
+                if (inFlight) {
+                    if (g_overlayVisible && g_layout.thrSlider.Contains(px, py) && !HasActiveRole(FingerRole::ThrottleSlider)) {
+                        g_fingers[slot].role = FingerRole::ThrottleSlider;
+                        UpdateThrottleFromY(focusVessel, py);
+                        break;
+                    }
+                    if (g_overlayVisible && g_layout.stickPad.Contains(px, py) && !HasActiveRole(FingerRole::VirtualStick)) {
+                        g_fingers[slot].role = FingerRole::VirtualStick;
+                        g_stickActive = true;
+                        UpdateStickFromPos(px, py);
+                        break;
+                    }
+                    if (g_overlayVisible && g_layout.rollLeftBtn.Contains(px, py)) {
+                        g_fingers[slot].role = FingerRole::RollLeft;
+                        g_rollCmd = -1;
+                        break;
+                    }
+                    if (g_overlayVisible && g_layout.rollRightBtn.Contains(px, py)) {
+                        g_fingers[slot].role = FingerRole::RollRight;
+                        g_rollCmd = +1;
+                        break;
+                    }
+                    if (HandleHudTap(focusVessel, px, py)) {
+                        g_fingers[slot].role = FingerRole::HudButton;
+                        break;
+                    }
+                    if ((g_overlayVisible && (g_layout.thrPanel.Contains(px, py) || g_layout.stickPanel.Contains(px, py))) ||
+                        (g_sysDrawerOpen && g_layout.sysPanel.Contains(px, py))) {
+                        g_fingers[slot].role = FingerRole::HudButton;
+                        break;
+                    }
+                }
+
+                // 2. Non-HUD ImGui windows (Launchpad / Orbiter dialogs): 1 primary finger
+                if (!inFlight || (io.WantCaptureMouse && !HasActiveRole(FingerRole::ImGui))) {
+                    g_fingers[slot].role = FingerRole::ImGui;
                     io.AddMousePosEvent(px, py);
                     io.AddMouseButtonEvent(0, true);
-                    g_fingers[slot].capturedByImGui = io.WantCaptureMouse;
+                    break;
                 }
+
+                // 3. World 3D / MFD / Cockpit touch
+                g_fingers[slot].role = FingerRole::World;
+                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
+
                 int a, b;
                 if (CountWorldFingers(a, b) >= 2) {
                     float dx = g_fingers[a].x - g_fingers[b].x;
                     float dy = g_fingers[a].y - g_fingers[b].y;
                     g_lastPinchDist = std::sqrt(dx * dx + dy * dy);
                     g_pinchActive = true;
+                    g_fingers[a].wasInPinch = true;
+                    g_fingers[b].wasInPinch = true;
                     if (g_fingers[a].draggingCamera && g_pOrbiter) {
                         g_pOrbiter->MouseEvent(oapi::MOUSE_RBUTTONUP, oapi::MOUSE_NONE, g_fingers[a].x, g_fingers[a].y);
                         g_fingers[a].draggingCamera = false;
@@ -314,33 +760,45 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
                 g_fingers[slot].x = px;
                 g_fingers[slot].y = py;
 
-                if (g_fingers[slot].capturedByImGui) {
-                    io.AddMousePosEvent(px, py);
-                    break;
-                }
-
-                int a, b;
-                int worldCount = CountWorldFingers(a, b);
-                if (worldCount >= 2 && g_pinchActive) {
-                    float dx = g_fingers[a].x - g_fingers[b].x;
-                    float dy = g_fingers[a].y - g_fingers[b].y;
-                    float dist = std::sqrt(dx * dx + dy * dy);
-                    float delta = dist - g_lastPinchDist;
-                    g_lastPinchDist = dist;
-                    if (g_pOrbiter && std::fabs(delta) > 1.0f) {
-                        g_pOrbiter->MouseEvent(oapi::MOUSE_WHEEL, oapi::MOUSE_NONE, 0.0, delta * 2.5);
+                switch (g_fingers[slot].role) {
+                    case FingerRole::ThrottleSlider:
+                        UpdateThrottleFromY(focusVessel, py);
+                        break;
+                    case FingerRole::VirtualStick:
+                        UpdateStickFromPos(px, py);
+                        break;
+                    case FingerRole::ImGui:
+                        io.AddMousePosEvent(px, py);
+                        break;
+                    case FingerRole::World: {
+                        int a, b;
+                        int worldCount = CountWorldFingers(a, b);
+                        if (worldCount >= 2 && g_pinchActive) {
+                            float dx = g_fingers[a].x - g_fingers[b].x;
+                            float dy = g_fingers[a].y - g_fingers[b].y;
+                            float dist = std::sqrt(dx * dx + dy * dy);
+                            float delta = dist - g_lastPinchDist;
+                            g_lastPinchDist = dist;
+                            if (g_pOrbiter && std::fabs(delta) > 1.0f) {
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_WHEEL, oapi::MOUSE_NONE, 0.0, delta * 2.5);
+                            }
+                        } else if (worldCount == 1 && slot == a && g_pOrbiter && !g_fingers[slot].wasInPinch) {
+                            float moveDist = std::hypot(px - g_fingers[slot].startX, py - g_fingers[slot].startY);
+                            if (!g_fingers[slot].draggingCamera && moveDist >= 14.0f) {
+                                g_fingers[slot].draggingCamera = true;
+                                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, g_fingers[slot].startX, g_fingers[slot].startY);
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_RBUTTONDOWN, oapi::MOUSE_NONE,
+                                                       g_fingers[slot].startX, g_fingers[slot].startY);
+                            }
+                            if (g_fingers[slot].draggingCamera) {
+                                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_MOVE, oapi::MOUSE_NONE, px, py);
+                            }
+                        }
+                        break;
                     }
-                } else if (worldCount == 1 && slot == a && g_pOrbiter) {
-                    float moveDist = std::hypot(px - g_fingers[slot].startX, py - g_fingers[slot].startY);
-                    if (!g_fingers[slot].draggingCamera && moveDist >= 12.0f) {
-                        g_fingers[slot].draggingCamera = true;
-                        g_pOrbiter->MouseEvent(oapi::MOUSE_RBUTTONDOWN, oapi::MOUSE_NONE,
-                                               g_fingers[slot].startX, g_fingers[slot].startY);
-                    }
-                    if (g_fingers[slot].draggingCamera) {
-                        glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
-                        g_pOrbiter->MouseEvent(oapi::MOUSE_MOVE, oapi::MOUSE_NONE, px, py);
-                    }
+                    default:
+                        break;
                 }
                 break;
             }
@@ -349,21 +807,43 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
                 float px = ev.tfinger.x * screenW;
                 float py = ev.tfinger.y * screenH;
                 int slot = FindFinger(ev.tfinger.fingerId);
-                if (slot >= 0) {
-                    if (g_fingers[slot].capturedByImGui) {
+                if (slot < 0) break;
+
+                switch (g_fingers[slot].role) {
+                    case FingerRole::VirtualStick:
+                        g_stickX = 0.0f;
+                        g_stickY = 0.0f;
+                        g_stickActive = false;
+                        break;
+                    case FingerRole::RollLeft:
+                    case FingerRole::RollRight:
+                        g_rollCmd = 0;
+                        break;
+                    case FingerRole::ImGui:
                         io.AddMousePosEvent(px, py);
                         io.AddMouseButtonEvent(0, false);
-                    } else if (g_pOrbiter) {
-                        if (g_fingers[slot].draggingCamera) {
-                            g_pOrbiter->MouseEvent(oapi::MOUSE_RBUTTONUP, oapi::MOUSE_NONE, px, py);
-                        } else if (!g_pinchActive) {
-                            // Short tap -> left click (MFD / 2D panel / VC interaction)
-                            g_pOrbiter->MouseEvent(oapi::MOUSE_LBUTTONDOWN, oapi::MOUSE_NONE, px, py);
-                            g_pOrbiter->MouseEvent(oapi::MOUSE_LBUTTONUP, oapi::MOUSE_NONE, px, py);
+                        break;
+                    case FingerRole::World:
+                        if (g_pOrbiter) {
+                            if (g_fingers[slot].draggingCamera) {
+                                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_RBUTTONUP, oapi::MOUSE_NONE, px, py);
+                            } else if (!g_fingers[slot].wasInPinch && !g_pinchActive) {
+                                // Send MOUSE_MOVE first so MenuInfoBar & MFD highlight states update before click
+                                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_MOVE, oapi::MOUSE_NONE, px, py);
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_LBUTTONDOWN, oapi::MOUSE_NONE, px, py);
+                                g_pOrbiter->MouseEvent(oapi::MOUSE_LBUTTONUP, oapi::MOUSE_NONE, px, py);
+                            }
                         }
-                    }
-                    g_fingers[slot].active = false;
+                        break;
+                    default:
+                        break;
                 }
+
+                g_fingers[slot].active = false;
+                g_fingers[slot].role = FingerRole::None;
+
                 int a, b;
                 if (CountWorldFingers(a, b) < 2) {
                     g_pinchActive = false;
@@ -373,13 +853,30 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
 
             case SDL_KEYDOWN:
                 if (ev.key.keysym.scancode == SDL_SCANCODE_AC_BACK) {
-                    // Android hardware/gesture Back toggles pause menu or overlay
-                    oapiSetPause(!oapiGetPause());
+                    if (g_sysDrawerOpen) {
+                        g_sysDrawerOpen = false;
+                    } else {
+                        oapiSetPause(!oapiGetPause());
+                    }
                 }
                 break;
 
             default:
                 break;
+        }
+    }
+
+    // Apply native virtual stick / roll with exponential curve + edge-triggered release
+    if (focusVessel) {
+        if (g_stickActive || g_rollCmd != 0) {
+            float pitch = ShapeResponse(-g_stickY, 0.06f);
+            float yaw   = ShapeResponse(g_stickX, 0.06f);
+            float roll  = static_cast<float>(g_rollCmd);
+            ApplyAttitudeAxes(focusVessel, pitch, yaw, roll);
+            g_wasStickOrRoll = true;
+        } else if (g_wasStickOrRoll) {
+            ApplyAttitudeAxes(focusVessel, 0.0f, 0.0f, 0.0f);
+            g_wasStickOrRoll = false;
         }
     }
 
@@ -396,171 +893,120 @@ void RenderOverlay(GUIManager *gui) {
     const float h = io.DisplaySize.y;
     if (w < 100.0f || h < 100.0f) return;
 
-    const ImGuiWindowFlags hudFlags =
-        ImGuiWindowFlags_NoDecoration |
-        ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_AlwaysAutoResize;
+    ComputeLayout(w, h);
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const float rounding = 9.0f * g_layout.uiScale;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.08f, 0.12f, 0.58f));
+    const ImU32 colPanelBg   = IM_COL32(12, 18, 28, 165);
+    const ImU32 colPanelLine = IM_COL32(75, 130, 195, 140);
+    const ImU32 colBtnIdle   = IM_COL32(28, 40, 58, 200);
+    const ImU32 colBtnActive = IM_COL32(36, 152, 86, 230);
+    const ImU32 colBtnWarn   = IM_COL32(195, 62, 48, 230);
+    const ImU32 colBtnAmber  = IM_COL32(210, 140, 28, 230);
+    const ImU32 colBtnCyan   = IM_COL32(34, 128, 196, 225);
 
-    // Compact top-right toggle pill (always accessible)
-    ImGui::SetNextWindowPos(ImVec2(w - 14.0f, 14.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    if (ImGui::Begin("##MobileCtrlToggle", nullptr, hudFlags)) {
-        if (ImGui::Button(g_overlayVisible ? "HIDE" : "CTRL", ImVec2(76.0f, 44.0f))) {
-            g_overlayVisible = !g_overlayVisible;
-        }
-    }
-    ImGui::End();
+    // 1. Always-visible Top-Right Pills: [SYS] [HIDE/CTRL]
+    DrawHudButton(dl, g_layout.btnSys, "SYS",
+        g_sysDrawerOpen ? colBtnCyan : colBtnIdle, colPanelLine);
+    DrawHudButton(dl, g_layout.btnToggle, g_overlayVisible ? "HIDE" : "CTRL",
+        g_overlayVisible ? colBtnIdle : colBtnCyan, colPanelLine);
 
-    if (!g_overlayVisible) {
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar(2);
-        return;
-    }
-
-    // 1. Top Flight Bar: Navmodes, RCS mode, Camera, HUD, Time Warp, Pause
-    ImGui::SetNextWindowPos(ImVec2(w * 0.5f, 14.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-    if (ImGui::Begin("##MobileTopBar", nullptr, hudFlags)) {
-        auto navBtn = [&](const char *label, int mode) {
-            bool active = v->GetNavmodeState(mode);
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.58f, 0.32f, 0.90f));
-            if (ImGui::Button(label, ImVec2(66.0f, 42.0f))) {
-                v->ToggleNavmode(mode);
-            }
-            if (active) ImGui::PopStyleColor();
-            ImGui::SameLine();
+    // 2. SYS Drawer (DeltaGlider & Cockpit Controls)
+    if (g_sysDrawerOpen) {
+        dl->AddRectFilled(g_layout.sysPanel.Min(), g_layout.sysPanel.Max(), colPanelBg, rounding);
+        dl->AddRect(g_layout.sysPanel.Min(), g_layout.sysPanel.Max(), colPanelLine, rounding, 0, 1.5f);
+        const char *sysLabels[HudLayout::SYS_BTN_COUNT] = {
+            "GEAR", "ABRK", g_wheelBrake ? "BRK:ON" : "BRK", "PNL",
+            "TRIM+", "TRIM-", "UNDOCK", "MENU"
         };
-
-        navBtn("KILL", NAVMODE_KILLROT);
-        navBtn("PRO",  NAVMODE_PROGRADE);
-        navBtn("RET",  NAVMODE_RETROGRADE);
-        navBtn("NML",  NAVMODE_NORMAL);
-        navBtn("HLVL", NAVMODE_HLEVEL);
-
-        int attMode = oapiGetAttitudeMode(v->GetHandle());
-        const char *rcsLabel = (attMode == 1) ? "RCS:ROT" : (attMode == 2 ? "RCS:LIN" : "RCS:OFF");
-        if (ImGui::Button(rcsLabel, ImVec2(92.0f, 42.0f))) {
-            CycleAttitudeMode(v);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("CAM", ImVec2(62.0f, 42.0f))) {
-            SendKeyTap(OAPI_KEY_F1);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("HUD", ImVec2(62.0f, 42.0f))) {
-            SendKeyTap(OAPI_KEY_H);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("T-", ImVec2(48.0f, 42.0f))) {
-            StepTimeWarp(false);
-        }
-        ImGui::SameLine();
-        char warpBuf[24];
-        double warp = oapiGetTimeAcceleration();
-        if (warp < 1.0) std::snprintf(warpBuf, sizeof(warpBuf), "%.1fx", warp);
-        else std::snprintf(warpBuf, sizeof(warpBuf), "%.0fx", warp);
-        if (ImGui::Button(warpBuf, ImVec2(68.0f, 42.0f))) {
-            oapiSetTimeAcceleration(1.0);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("T+", ImVec2(48.0f, 42.0f))) {
-            StepTimeWarp(true);
-        }
-        ImGui::SameLine();
-        bool paused = oapiGetPause();
-        if (paused) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.25f, 0.20f, 0.90f));
-        if (ImGui::Button(paused ? "PLAY" : "PAUSE", ImVec2(76.0f, 42.0f))) {
-            oapiSetPause(!paused);
-        }
-        if (paused) ImGui::PopStyleColor();
-    }
-    ImGui::End();
-
-    // 2. Left Panel: Vertical Throttle (Main / Hover / Retro)
-    const float panelMargin = 20.0f;
-    ImGui::SetNextWindowPos(ImVec2(panelMargin, h - panelMargin), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-    if (ImGui::Begin("##MobileThrottle", nullptr, hudFlags)) {
-        const char *modeNames[3] = {"MAIN", "HOVR", "RTR"};
-        THGROUP_TYPE groups[3] = {THGROUP_MAIN, THGROUP_HOVER, THGROUP_RETRO};
-        if (ImGui::Button(modeNames[g_throttleMode], ImVec2(84.0f, 40.0f))) {
-            g_throttleMode = (g_throttleMode + 1) % 3;
-        }
-        THGROUP_TYPE activeGroup = groups[g_throttleMode];
-        float level = static_cast<float>(v->GetThrusterGroupLevel(activeGroup));
-        float sliderH = std::clamp(h * 0.34f, 160.0f, 320.0f);
-        if (ImGui::VSliderFloat("##Thr", ImVec2(84.0f, sliderH), &level, 0.0f, 1.0f, "%.0f%%")) {
-            v->SetThrusterGroupLevel(activeGroup, static_cast<double>(level));
-        }
-        if (ImGui::Button("MAX", ImVec2(84.0f, 38.0f))) {
-            v->SetThrusterGroupLevel(activeGroup, 1.0);
-        }
-        if (ImGui::Button("CUT", ImVec2(84.0f, 38.0f))) {
-            v->SetThrusterGroupLevel(THGROUP_MAIN, 0.0);
-            v->SetThrusterGroupLevel(THGROUP_HOVER, 0.0);
-            v->SetThrusterGroupLevel(THGROUP_RETRO, 0.0);
+        for (int i = 0; i < HudLayout::SYS_BTN_COUNT; ++i) {
+            ImU32 bg = (i == 2 && g_wheelBrake) ? colBtnAmber : colBtnIdle;
+            DrawHudButton(dl, g_layout.sysBtns[i], sysLabels[i], bg, colPanelLine);
         }
     }
-    ImGui::End();
 
-    // 3. Right Panel: Virtual Attitude / Translation Pad + Roll buttons
-    const float padSize = std::clamp(h * 0.28f, 150.0f, 240.0f);
-    ImGui::SetNextWindowPos(ImVec2(w - panelMargin, h - panelMargin), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-    if (ImGui::Begin("##MobileStick", nullptr, hudFlags)) {
-        // Roll Left / Right buttons above the pad
-        g_rollCmd = 0;
-        ImGui::Button("ROLL L", ImVec2(padSize * 0.48f, 40.0f));
-        if (ImGui::IsItemActive()) g_rollCmd = -1;
-        ImGui::SameLine();
-        ImGui::Button("ROLL R", ImVec2(padSize * 0.48f, 40.0f));
-        if (ImGui::IsItemActive()) g_rollCmd = +1;
+    if (!g_overlayVisible) return;
 
-        ImVec2 padOrigin = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##AttPad", ImVec2(padSize, padSize));
-        bool active = ImGui::IsItemActive();
-
-        ImVec2 center(padOrigin.x + padSize * 0.5f, padOrigin.y + padSize * 0.5f);
-        float radius = padSize * 0.46f;
-
-        if (active) {
-            ImVec2 mp = io.MousePos;
-            float dx = (mp.x - center.x) / radius;
-            float dy = (mp.y - center.y) / radius;
-            float len = std::sqrt(dx * dx + dy * dy);
-            if (len > 1.0f) {
-                dx /= len;
-                dy /= len;
-            }
-            g_stickX = dx;
-            g_stickY = dy;
-            g_stickActive = true;
-            ApplyAttitudeAxes(v, -g_stickY, g_stickX, static_cast<float>(g_rollCmd));
-        } else {
-            if (g_stickActive || g_rollCmd != 0) {
-                g_stickX = 0.0f;
-                g_stickY = 0.0f;
-                g_stickActive = false;
-                ApplyAttitudeAxes(v, 0.0f, 0.0f, static_cast<float>(g_rollCmd));
-            }
-        }
-
-        // Draw pad ring, crosshair, and thumb nub
-        ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->AddCircleFilled(center, radius, IM_COL32(20, 28, 42, 160), 40);
-        dl->AddCircle(center, radius, IM_COL32(90, 175, 255, 190), 40, 2.0f);
-        dl->AddLine(ImVec2(center.x - radius * 0.7f, center.y), ImVec2(center.x + radius * 0.7f, center.y), IM_COL32(255, 255, 255, 55), 1.0f);
-        dl->AddLine(ImVec2(center.x, center.y - radius * 0.7f), ImVec2(center.x, center.y + radius * 0.7f), IM_COL32(255, 255, 255, 55), 1.0f);
-
-        ImVec2 nub(center.x + g_stickX * radius * 0.75f, center.y + g_stickY * radius * 0.75f);
-        dl->AddCircleFilled(nub, radius * 0.24f, active ? IM_COL32(80, 200, 255, 235) : IM_COL32(160, 185, 215, 180), 24);
+    // 3. Top Flight Bar
+    static constexpr int kNavModes[5] = {
+        NAVMODE_KILLROT, NAVMODE_PROGRADE, NAVMODE_RETROGRADE, NAVMODE_NORMAL, NAVMODE_HLEVEL
+    };
+    const char *navLabels[5] = {"KILL", "PRO", "RET", "NML", "HLVL"};
+    for (int i = 0; i < 5; ++i) {
+        bool active = v->GetNavmodeState(kNavModes[i]);
+        DrawHudButton(dl, g_layout.topBtns[i], navLabels[i], active ? colBtnActive : colBtnIdle, colPanelLine);
     }
-    ImGui::End();
 
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
+    int attMode = oapiGetAttitudeMode(v->GetHandle());
+    const char *rcsLabel = (attMode == 1) ? "RCS:ROT" : (attMode == 2 ? "RCS:LIN" : "AERO");
+    DrawHudButton(dl, g_layout.topBtns[5], rcsLabel,
+        (attMode == 2) ? colBtnCyan : ((attMode == 0) ? colBtnAmber : colBtnIdle), colPanelLine);
+    DrawHudButton(dl, g_layout.topBtns[6], "CAM", colBtnIdle, colPanelLine);
+    DrawHudButton(dl, g_layout.topBtns[7], "HUD", colBtnIdle, colPanelLine);
+    DrawHudButton(dl, g_layout.topBtns[8], "T-",  colBtnIdle, colPanelLine);
+
+    char warpBuf[24];
+    double warp = oapiGetTimeAcceleration();
+    if (warp < 1.0) std::snprintf(warpBuf, sizeof(warpBuf), "%.1fx", warp);
+    else std::snprintf(warpBuf, sizeof(warpBuf), "%.0fx", warp);
+    bool thrustUnderWarp = (warp >= 10.0) && (v->GetThrusterGroupLevel(THGROUP_MAIN) > 0.01);
+    DrawHudButton(dl, g_layout.topBtns[9], warpBuf,
+        thrustUnderWarp ? colBtnWarn : (warp > 1.01 ? colBtnAmber : colBtnIdle), colPanelLine);
+    DrawHudButton(dl, g_layout.topBtns[10], "T+", colBtnIdle, colPanelLine);
+
+    bool paused = oapiGetPause();
+    DrawHudButton(dl, g_layout.topBtns[11], paused ? "PLAY" : "PAUSE",
+        paused ? colBtnWarn : colBtnIdle, colPanelLine);
+
+    // 4. Left Panel: Native Multi-Touch Vertical Throttle
+    dl->AddRectFilled(g_layout.thrPanel.Min(), g_layout.thrPanel.Max(), colPanelBg, rounding);
+    dl->AddRect(g_layout.thrPanel.Min(), g_layout.thrPanel.Max(), colPanelLine, rounding, 0, 1.5f);
+
+    const char *modeNames[3] = {"MAIN", "HOVR", "RTR"};
+    DrawHudButton(dl, g_layout.thrModeBtn, modeNames[g_throttleMode % 3], colBtnCyan, colPanelLine);
+
+    float level = static_cast<float>(v->GetThrusterGroupLevel(ActiveThrottleGroup()));
+    const Rect &sl = g_layout.thrSlider;
+    dl->AddRectFilled(sl.Min(), sl.Max(), IM_COL32(18, 26, 38, 220), 6.0f * g_layout.uiScale);
+    float fillH = sl.h * std::clamp(level, 0.0f, 1.0f);
+    if (fillH > 1.0f) {
+        ImU32 fillCol = (g_throttleMode == 2) ? IM_COL32(220, 110, 40, 225) : IM_COL32(52, 182, 245, 225);
+        dl->AddRectFilled(ImVec2(sl.x, sl.y + sl.h - fillH), sl.Max(), fillCol, 6.0f * g_layout.uiScale);
+    }
+    dl->AddRect(sl.Min(), sl.Max(), colPanelLine, 6.0f * g_layout.uiScale, 0, 1.5f);
+    char pctBuf[16];
+    std::snprintf(pctBuf, sizeof(pctBuf), "%.0f%%", level * 100.0f);
+    ImVec2 pctSz = ImGui::CalcTextSize(pctBuf);
+    dl->AddText(ImVec2(sl.x + (sl.w - pctSz.x) * 0.5f, sl.y + (sl.h - pctSz.y) * 0.5f),
+                IM_COL32(255, 255, 255, 245), pctBuf);
+
+    DrawHudButton(dl, g_layout.thrMaxBtn, "MAX", colBtnIdle, colPanelLine);
+    DrawHudButton(dl, g_layout.thrCutBtn, "CUT", colBtnWarn, colPanelLine);
+
+    // 5. Right Panel: Native Multi-Touch Virtual Stick + Dynamic Roll/Fwd-Back + FINE 10%
+    dl->AddRectFilled(g_layout.stickPanel.Min(), g_layout.stickPanel.Max(), colPanelBg, rounding);
+    dl->AddRect(g_layout.stickPanel.Min(), g_layout.stickPanel.Max(), colPanelLine, rounding, 0, 1.5f);
+
+    const char *leftLbl  = (attMode == 2) ? "BACK" : "ROLL L";
+    const char *rightLbl = (attMode == 2) ? "FWD"  : "ROLL R";
+    DrawHudButton(dl, g_layout.rollLeftBtn, leftLbl,
+        (g_rollCmd < 0) ? colBtnCyan : colBtnIdle, colPanelLine);
+    DrawHudButton(dl, g_layout.fineBtn, g_fineRcs ? "10%" : "100%",
+        g_fineRcs ? colBtnActive : colBtnIdle, colPanelLine);
+    DrawHudButton(dl, g_layout.rollRightBtn, rightLbl,
+        (g_rollCmd > 0) ? colBtnCyan : colBtnIdle, colPanelLine);
+
+    ImVec2 center = g_layout.stickPad.Center();
+    float radius = g_layout.stickPad.w * 0.46f;
+    dl->AddCircleFilled(center, radius, IM_COL32(18, 26, 40, 190), 48);
+    dl->AddCircle(center, radius, g_fineRcs ? IM_COL32(72, 220, 130, 220) : IM_COL32(90, 175, 255, 200), 48, 2.5f);
+    dl->AddCircle(center, radius * 0.45f, IM_COL32(255, 255, 255, 38), 32, 1.0f);
+    dl->AddLine(ImVec2(center.x - radius * 0.72f, center.y), ImVec2(center.x + radius * 0.72f, center.y), IM_COL32(255, 255, 255, 55), 1.2f);
+    dl->AddLine(ImVec2(center.x, center.y - radius * 0.72f), ImVec2(center.x, center.y + radius * 0.72f), IM_COL32(255, 255, 255, 55), 1.2f);
+
+    ImVec2 nub(center.x + g_stickX * radius * 0.75f, center.y + g_stickY * radius * 0.75f);
+    dl->AddCircleFilled(nub, radius * 0.24f,
+        g_stickActive ? IM_COL32(80, 210, 255, 245) : IM_COL32(165, 192, 224, 195), 28);
 }
 
 bool ShouldClose() {

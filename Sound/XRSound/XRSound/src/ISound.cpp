@@ -6,20 +6,54 @@
 #include <stdlib.h>
 #include <vector>
 #include <cstring>
+#include <algorithm>
+#include <cmath>
 
 #ifdef __ANDROID__
 #include <unistd.h>
+#include <sys/stat.h>
 #include <android/log.h>
 
 #define XRSOUND_LOG_TAG "OrbiterXRSound"
 
-ISoundEngine::ISoundEngine() : m_Initialised(false) {
+namespace {
+std::mutex g_enginesMutex;
+std::vector<std::weak_ptr<AndroidAudioEngineState>> g_activeEngines;
+} // namespace
+
+extern "C" void orbiter_xrsound_set_background_paused(bool paused) {
+    std::lock_guard<std::mutex> lock(g_enginesMutex);
+    auto it = g_activeEngines.begin();
+    while (it != g_activeEngines.end()) {
+        auto state = it->lock();
+        if (!state) {
+            it = g_activeEngines.erase(it);
+            continue;
+        }
+        std::lock_guard<std::mutex> elock(state->mutex);
+        if (state->initialized && state->bgPaused != paused) {
+            if (paused) {
+                ma_engine_stop(&state->engine);
+            } else {
+                ma_engine_start(&state->engine);
+            }
+            state->bgPaused = paused;
+        }
+        ++it;
+    }
+}
+
+ISoundEngine::ISoundEngine() : m_state(std::make_shared<AndroidAudioEngineState>()) {
     ma_engine_config cfg = ma_engine_config_init();
-    ma_result res = ma_engine_init(&cfg, &m_engine);
+    ma_result res = ma_engine_init(&cfg, &m_state->engine);
     if (res == MA_SUCCESS) {
-        m_Initialised = true;
+        m_state->initialized = true;
+        {
+            std::lock_guard<std::mutex> lock(g_enginesMutex);
+            g_activeEngines.push_back(m_state);
+        }
         __android_log_print(ANDROID_LOG_INFO, XRSOUND_LOG_TAG,
-            "miniaudio engine initialised (sampleRate=%u)", ma_engine_get_sample_rate(&m_engine));
+            "miniaudio engine initialised (sampleRate=%u)", ma_engine_get_sample_rate(&m_state->engine));
     } else {
         __android_log_print(ANDROID_LOG_ERROR, XRSOUND_LOG_TAG,
             "ma_engine_init failed (err=%d)", (int)res);
@@ -27,16 +61,24 @@ ISoundEngine::ISoundEngine() : m_Initialised(false) {
 }
 
 ISoundEngine::~ISoundEngine() {
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        for (ISound *s : m_fireAndForget) {
-            delete s;
-        }
-        m_fireAndForget.clear();
+    if (!m_state) return;
+    std::lock_guard<std::mutex> lock(m_state->mutex);
+    for (ISound *s : m_state->fireAndForget) {
+        m_state->activeSounds.erase(s);
+        s->invalidateFromEngine();
+        delete s;
     }
-    if (m_Initialised) {
-        ma_engine_uninit(&m_engine);
-        m_Initialised = false;
+    m_state->fireAndForget.clear();
+
+    // Safely invalidate any still-tracked sounds owned by callers BEFORE ma_engine_uninit (prevents P0 UAF)
+    for (ISound *s : m_state->activeSounds) {
+        s->invalidateFromEngine();
+    }
+    m_state->activeSounds.clear();
+
+    if (m_state->initialized) {
+        ma_engine_uninit(&m_state->engine);
+        m_state->initialized = false;
     }
 }
 
@@ -44,29 +86,41 @@ void ISoundEngine::drop() {
     // Lifecycle managed by XRSoundEngine owner
 }
 
-void ISoundEngine::cleanupFinished() {
-    auto it = m_fireAndForget.begin();
-    while (it != m_fireAndForget.end()) {
+void ISoundEngine::cleanupFinishedLocked() {
+    auto it = m_state->fireAndForget.begin();
+    while (it != m_state->fireAndForget.end()) {
         if ((*it)->isFinished()) {
+            m_state->activeSounds.erase(*it);
+            (*it)->invalidateFromEngine();
             delete *it;
-            it = m_fireAndForget.erase(it);
+            it = m_state->fireAndForget.erase(it);
         } else {
             ++it;
         }
     }
+    // Cap fire-and-forget voice count so looped or spam SFX never leak unbounded memory
+    constexpr size_t kMaxFireAndForget = 32;
+    while (m_state->fireAndForget.size() > kMaxFireAndForget) {
+        ISound *oldest = m_state->fireAndForget.front();
+        m_state->fireAndForget.erase(m_state->fireAndForget.begin());
+        m_state->activeSounds.erase(oldest);
+        oldest->invalidateFromEngine();
+        delete oldest;
+    }
 }
 
 ISound *ISoundEngine::play2D(const char *soundFileName, bool playLooped, bool startPaused, bool track) {
-    if (!m_Initialised || !soundFileName || soundFileName[0] == '\0') {
+    if (!m_state || !soundFileName || soundFileName[0] == '\0') {
         return nullptr;
     }
 
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        cleanupFinished();
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        if (!m_state->initialized) return nullptr;
+        cleanupFinishedLocked();
     }
 
-    ISound *snd = new ISound(&m_engine, soundFileName, playLooped, startPaused);
+    ISound *snd = new ISound(m_state, soundFileName, playLooped, startPaused);
     if (!snd->isValid()) {
         delete snd;
         return nullptr;
@@ -77,8 +131,8 @@ ISound *ISoundEngine::play2D(const char *soundFileName, bool playLooped, bool st
     }
 
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_fireAndForget.push_back(snd);
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        m_state->fireAndForget.push_back(snd);
     }
     return nullptr;
 }
@@ -94,14 +148,27 @@ unsigned int ISoundEngine::preload(const char *soundFileName) {
     return (access(soundFileName, R_OK) == 0) ? 1u : 0u;
 }
 
-ISound::ISound(ma_engine *engine, const char *soundFileName, bool looped, bool paused)
-    : m_engine(engine), m_valid(false), m_pan(0.0f), m_speed(1.0f) {
+ISound::ISound(std::shared_ptr<AndroidAudioEngineState> state, const char *soundFileName, bool looped, bool paused)
+    : m_state(std::move(state)), m_valid(false), m_pan(0.0f), m_speed(1.0f) {
     std::memset(&m_sound, 0, sizeof(m_sound));
-    if (!engine || !soundFileName) {
+    if (!m_state || !soundFileName) {
         return;
     }
 
-    ma_result res = ma_sound_init_from_file(engine, soundFileName, MA_SOUND_FLAG_DECODE, NULL, NULL, &m_sound);
+    // Stream large files (>256KB, e.g., music/ambience) to prevent main-thread decode stutter & RAM bloat;
+    // decode short SFX asynchronously without 3D spatialization overhead.
+    ma_uint32 flags = MA_SOUND_FLAG_NO_SPATIALIZATION;
+    struct stat st;
+    if (stat(soundFileName, &st) == 0 && st.st_size > 262144) {
+        flags |= MA_SOUND_FLAG_STREAM;
+    } else {
+        flags |= MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_ASYNC;
+    }
+
+    std::lock_guard<std::mutex> lock(m_state->mutex);
+    if (!m_state->initialized) return;
+
+    ma_result res = ma_sound_init_from_file(&m_state->engine, soundFileName, flags, NULL, NULL, &m_sound);
     if (res != MA_SUCCESS) {
         __android_log_print(ANDROID_LOG_WARN, XRSOUND_LOG_TAG,
             "Failed to load sound %s (err=%d)", soundFileName, (int)res);
@@ -109,29 +176,43 @@ ISound::ISound(ma_engine *engine, const char *soundFileName, bool looped, bool p
     }
 
     m_valid = true;
+    m_state->activeSounds.insert(this);
     ma_sound_set_looping(&m_sound, looped ? MA_TRUE : MA_FALSE);
     if (!paused) {
-        ma_sound_start(&m_sound);
+        ma_result sres = ma_sound_start(&m_sound);
+        if (sres != MA_SUCCESS) {
+            __android_log_print(ANDROID_LOG_WARN, XRSOUND_LOG_TAG,
+                "ma_sound_start failed for %s (err=%d)", soundFileName, (int)sres);
+        }
     }
 }
 
-ISound::~ISound() {
+void ISound::invalidateFromEngine() {
     if (m_valid) {
         ma_sound_uninit(&m_sound);
         m_valid = false;
     }
 }
 
-bool ISound::isFinished() {
-    if (!m_valid) {
-        return true;
+ISound::~ISound() {
+    if (m_state) {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        m_state->activeSounds.erase(this);
+        if (m_valid) {
+            ma_sound_uninit(&m_sound);
+            m_valid = false;
+        }
     }
+}
+
+bool ISound::isFinished() {
+    if (!m_valid) return true;
     return ma_sound_at_end(&m_sound) != MA_FALSE;
 }
 
 void ISound::setVolume(float vol) {
-    if (m_valid) {
-        ma_sound_set_volume(&m_sound, vol);
+    if (m_valid && std::isfinite(vol)) {
+        ma_sound_set_volume(&m_sound, std::max(0.0f, vol));
     }
 }
 
@@ -142,9 +223,7 @@ void ISound::setIsLooped(bool looped) {
 }
 
 void ISound::setIsPaused(bool paused) {
-    if (!m_valid) {
-        return;
-    }
+    if (!m_valid) return;
     if (paused) {
         ma_sound_stop(&m_sound);
     } else if (!ma_sound_is_playing(&m_sound)) {
@@ -153,9 +232,10 @@ void ISound::setIsPaused(bool paused) {
 }
 
 void ISound::setPan(float pan) {
-    m_pan = pan;
+    if (!std::isfinite(pan)) return;
+    m_pan = std::clamp(pan, -1.0f, 1.0f);
     if (m_valid) {
-        ma_sound_set_pan(&m_sound, pan);
+        ma_sound_set_pan(&m_sound, m_pan);
     }
 }
 
@@ -164,9 +244,7 @@ float ISound::getPan() {
 }
 
 bool ISound::setPlaybackSpeed(float speed) {
-    if (speed <= 0.0f) {
-        return false;
-    }
+    if (!std::isfinite(speed) || speed <= 0.0f) return false;
     m_speed = speed;
     if (m_valid) {
         ma_sound_set_pitch(&m_sound, speed);
@@ -179,25 +257,23 @@ float ISound::getPlaybackSpeed() {
 }
 
 bool ISound::setPlayPosition(unsigned int pos) {
-    if (!m_valid || !m_engine) {
-        return false;
+    if (!m_valid || !m_state) return false;
+    ma_uint32 sr = 0;
+    if (ma_sound_get_data_format(&m_sound, nullptr, nullptr, &sr, nullptr, 0) != MA_SUCCESS || sr == 0) {
+        sr = ma_engine_get_sample_rate(&m_state->engine);
     }
-    ma_uint32 sr = ma_engine_get_sample_rate(m_engine);
-    if (sr == 0) {
-        return false;
-    }
+    if (sr == 0) return false;
     ma_uint64 frame = (static_cast<ma_uint64>(pos) * sr) / 1000ULL;
     return ma_sound_seek_to_pcm_frame(&m_sound, frame) == MA_SUCCESS;
 }
 
 unsigned int ISound::getPlayPosition() {
-    if (!m_valid || !m_engine) {
-        return 0;
+    if (!m_valid || !m_state) return 0;
+    ma_uint32 sr = 0;
+    if (ma_sound_get_data_format(&m_sound, nullptr, nullptr, &sr, nullptr, 0) != MA_SUCCESS || sr == 0) {
+        sr = ma_engine_get_sample_rate(&m_state->engine);
     }
-    ma_uint32 sr = ma_engine_get_sample_rate(m_engine);
-    if (sr == 0) {
-        return 0;
-    }
+    if (sr == 0) return 0;
     ma_uint64 cursor = 0;
     if (ma_sound_get_cursor_in_pcm_frames(&m_sound, &cursor) != MA_SUCCESS) {
         return 0;

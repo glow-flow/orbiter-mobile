@@ -8,12 +8,26 @@
 #include "miniaudio.h"
 #include <vector>
 #include <mutex>
+#include <memory>
+#include <unordered_set>
+
+class ISound;
+
+struct AndroidAudioEngineState {
+    ma_engine engine;
+    bool initialized = false;
+    bool bgPaused = false;
+    std::mutex mutex;
+    std::unordered_set<ISound *> activeSounds;
+    std::vector<ISound *> fireAndForget;
+};
 
 class ISound {
 public:
-    ISound(ma_engine *engine, const char *soundFileName, bool looped, bool paused);
+    ISound(std::shared_ptr<AndroidAudioEngineState> state, const char *soundFileName, bool looped, bool paused);
     ~ISound();
     bool isValid() const { return m_valid; }
+    void invalidateFromEngine();
     bool isFinished();
     void setVolume(float vol);
     void setIsLooped(bool looped);
@@ -27,7 +41,7 @@ public:
     void drop();
     void stop();
 private:
-    ma_engine *m_engine;
+    std::shared_ptr<AndroidAudioEngineState> m_state;
     ma_sound m_sound;
     bool m_valid;
     float m_pan;
@@ -43,12 +57,11 @@ public:
     const char *getDriverName();
     unsigned int preload(const char *soundFileName);
 private:
-    void cleanupFinished();
-    bool m_Initialised;
-    ma_engine m_engine;
-    std::mutex m_mutex;
-    std::vector<ISound *> m_fireAndForget;
+    void cleanupFinishedLocked();
+    std::shared_ptr<AndroidAudioEngineState> m_state;
 };
+
+extern "C" void orbiter_xrsound_set_background_paused(bool paused);
 
 #else
 

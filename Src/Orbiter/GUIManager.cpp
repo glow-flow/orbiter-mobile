@@ -258,8 +258,9 @@ GUIManager::GUIManager()
 
 	ImGuiSetStyle();
 #ifdef __ANDROID__
-	ImGui::GetStyle().TouchExtraPadding = ImVec2(6.0f, 6.0f);
-	ImGui::GetStyle().ScaleAllSizes(1.25f);
+	ImGui::GetStyle().TouchExtraPadding = ImVec2(10.0f, 10.0f);
+	ImGui::GetStyle().ScrollbarSize = 36.0f;
+	ImGui::GetStyle().ScaleAllSizes(1.6f);
 #endif
 
 	ImFontConfig config;
@@ -273,25 +274,25 @@ GUIManager::GUIManager()
 #ifdef __ANDROID__
 	const char *medFont = (access("Roboto-Medium.ttf", R_OK) == 0) ? "Roboto-Medium.ttf" : "/system/fonts/Roboto-Regular.ttf";
 	const char *boldFont = (access("Roboto-Bold.ttf", R_OK) == 0) ? "Roboto-Bold.ttf" : "/system/fonts/Roboto-Bold.ttf";
+	const float kFontScale = 1.85f;
 #else
 	const char *medFont = "Roboto-Medium.ttf";
 	const char *boldFont = "Roboto-Bold.ttf";
+	const float kFontScale = 1.0f;
 #endif
-	fontDefault = io.Fonts->AddFontFromFileTTF(medFont, 14.0f, &config, GetGlyphRangesOrbiter());
-	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 14.0, &icons_config, icons_ranges);
+	fontDefault = io.Fonts->AddFontFromFileTTF(medFont, 14.0f * kFontScale, &config, GetGlyphRangesOrbiter());
+	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 14.0f * kFontScale, &icons_config, icons_ranges);
 
-	fontBold = io.Fonts->AddFontFromFileTTF(boldFont, 14.0f, &config, GetGlyphRangesOrbiter());
+	fontBold = io.Fonts->AddFontFromFileTTF(boldFont, 14.0f * kFontScale, &config, GetGlyphRangesOrbiter());
 
-	fontH1 = io.Fonts->AddFontFromFileTTF(medFont, 18.0f, &config, GetGlyphRangesOrbiter());
-//	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 18.0, &icons_config, icons_ranges);
+	fontH1 = io.Fonts->AddFontFromFileTTF(medFont, 18.0f * kFontScale, &config, GetGlyphRangesOrbiter());
 
-	fontH2 = io.Fonts->AddFontFromFileTTF(medFont, 24.0f, &config, GetGlyphRangesOrbiter());
-	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 24.0, &icons_config, icons_ranges);
+	fontH2 = io.Fonts->AddFontFromFileTTF(medFont, 24.0f * kFontScale, &config, GetGlyphRangesOrbiter());
+	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 24.0f * kFontScale, &icons_config, icons_ranges);
 
-	fontH3 = io.Fonts->AddFontFromFileTTF(medFont, 30.0f, &config, GetGlyphRangesOrbiter());
-//	io.Fonts->AddFontFromMemoryTTF((void*)fa_solid_900, sizeof(fa_solid_900), 30.0, &icons_config, icons_ranges);
+	fontH3 = io.Fonts->AddFontFromFileTTF(medFont, 30.0f * kFontScale, &config, GetGlyphRangesOrbiter());
 
-	fontSmall = io.Fonts->AddFontFromFileTTF(medFont, 11.0f, &config, GetGlyphRangesOrbiter());
+	fontSmall = io.Fonts->AddFontFromFileTTF(medFont, 11.0f * kFontScale, &config, GetGlyphRangesOrbiter());
 
 	io.Fonts->Build();
 }
@@ -751,6 +752,13 @@ static bool ComboMonitors(GLFWmonitor **selectedMonitor) {
 
 
 void GUIManager::VideoTab() {
+#ifdef __ANDROID__
+	ImGui::TextWrapped("Android Native Fullscreen (OpenGL ES 3.2 / SDL2)");
+	ImGui::Separator();
+	ImGui::Text("Display: %.0f x %.0f", ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
+	ImGui::Text("Quadtree Mobile RAM Cap: 192 tiles (Mali-G76 tuned)");
+	return;
+#endif
 	auto videoData = g_pOrbiter->GetGraphicsClient()->GetVideoData();
 
 	constexpr int panelWidth = 500;
