@@ -6,7 +6,25 @@
 #include <fstream>
 #include <glm/gtc/type_ptr.hpp>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#define OGLLOG(...) __android_log_print(ANDROID_LOG_ERROR, "OrbiterOGL", __VA_ARGS__)
+static std::string TranslateGLSLToGLES300(std::string src)
+{
+    const std::string v330core = "#version 330 core";
+    const std::string v330 = "#version 330";
+    const std::string glesHeader = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+    size_t pos = src.find(v330core);
+    if (pos != std::string::npos) {
+        src.replace(pos, v330core.size(), glesHeader);
+    } else if ((pos = src.find(v330)) != std::string::npos) {
+        src.replace(pos, v330.size(), glesHeader);
+    }
+    return src;
+}
+#else
 #define OGLLOG(...) fprintf (stderr, __VA_ARGS__)
+#endif
 
 Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
 {
@@ -24,8 +42,9 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
     GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
  
     std::string tmp = Shadinclude::load(std::string("Modules/OGLClient/") + vertexFile);
-
-//    std::string tmp = bufv.str();
+#ifdef __ANDROID__
+    tmp = TranslateGLSLToGLES300(tmp);
+#endif
     const GLchar* source = tmp.c_str();
 
     glShaderSource(vertexShader, 1, &source, 0);
@@ -52,7 +71,9 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
     GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
     //tmp = buff.str();
     tmp = Shadinclude::load(std::string("Modules/OGLClient/") + fragmentFile);
-
+#ifdef __ANDROID__
+    tmp = TranslateGLSLToGLES300(tmp);
+#endif
     source = tmp.c_str();
     glShaderSource(fragmentShader, 1, &source, 0);
     glCompileShader(fragmentShader);

@@ -15,9 +15,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Initialize required Extern submodules
+      - name: Initialize required Extern and OVP submodules
         run: |
-          git submodule update --init --depth 1 Extern
+          git submodule update --init --depth 1 Extern OVP
 
       - name: Install Ninja and CMake
         run: |
@@ -36,9 +36,9 @@ jobs:
         run: |
           cmake --preset android-arm64-release
 
-      - name: Build Stage 3 Android Core & Ephemeris (libOrbiter, Vsop87, Earth, Moon)
+      - name: Build Stage 4 Android Core, OGLClient (GLES 3.2 + SDL2) & Vessels
         run: |
-          cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon -j$(nproc)
+          cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon OGLClient ShuttlePB ISS -j$(nproc)
 
       - name: Verify ARM64 ELF binaries
         run: |

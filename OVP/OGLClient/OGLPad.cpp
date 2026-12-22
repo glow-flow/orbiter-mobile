@@ -12,11 +12,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include "Scene.h"
 #include "OGLCamera.h"
 #include <cstring>
+#ifndef __ANDROID__
 #include <fontconfig/fontconfig.h>
+#else
+#include <unistd.h>
+#endif
 #include "Renderer.h"
 #include <map>
 
+#ifdef __ANDROID__
+#define NANOVG_GLES3_IMPLEMENTATION
+#else
 #define NANOVG_GL3_IMPLEMENTATION
+#endif
 #include "nanovg/src/nanovg_gl.h"
 
 static std::map<std::string,std::string> fontCache;
@@ -67,17 +75,31 @@ NVGcontext *OGLPad::s_nvg_normal_aa;
 NVGcontext *OGLPad::s_nvg_flipped_aa;
 /////////////////// SKETCHPAD STUFF ////////////////////////////
 void OGLPad::GlobalInit() {
+#ifdef __ANDROID__
+    s_nvg_normal  = nvgCreateGLES3(NVG_STENCIL_STROKES );
+    s_nvg_flipped = nvgCreateGLES3(NVG_STENCIL_STROKES | NVG_YFLIP );
+    s_nvg_normal_aa  = nvgCreateGLES3(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
+    s_nvg_flipped_aa = nvgCreateGLES3(NVG_STENCIL_STROKES | NVG_YFLIP | NVG_ANTIALIAS);
+#else
     s_nvg_normal  = nvgCreateGL3(NVG_STENCIL_STROKES );
     s_nvg_flipped = nvgCreateGL3(NVG_STENCIL_STROKES | NVG_YFLIP );
     s_nvg_normal_aa  = nvgCreateGL3(NVG_STENCIL_STROKES | NVG_ANTIALIAS);
     s_nvg_flipped_aa = nvgCreateGL3(NVG_STENCIL_STROKES | NVG_YFLIP | NVG_ANTIALIAS);
+#endif
 }
 
 void OGLPad::GlobalExit() {
+#ifdef __ANDROID__
+    nvgDeleteGLES3(s_nvg_normal);
+    nvgDeleteGLES3(s_nvg_flipped);
+    nvgDeleteGLES3(s_nvg_normal_aa);
+    nvgDeleteGLES3(s_nvg_flipped_aa);
+#else
     nvgDeleteGL3(s_nvg_normal);
     nvgDeleteGL3(s_nvg_flipped);
     nvgDeleteGL3(s_nvg_normal_aa);
     nvgDeleteGL3(s_nvg_flipped_aa);
+#endif
 }
 
 OGLPad::OGLPad (SURFHANDLE s, bool antialiased):oapi::Sketchpad(s)
@@ -417,6 +439,29 @@ OGLFont::OGLFont (int height, bool prop, const char *face, Style style, int orie
 		return;
 	}
 
+#ifdef __ANDROID__
+	m_facename += height;
+	const char* candidates_mono[] = {
+		"/system/fonts/DroidSansMono.ttf",
+		"/system/fonts/RobotoMono-Regular.ttf",
+		"/system/fonts/Roboto-Regular.ttf",
+		nullptr
+	};
+	const char* candidates_prop[] = {
+		(style & Font::BOLD) ? "/system/fonts/Roboto-Bold.ttf" : "/system/fonts/Roboto-Regular.ttf",
+		"/system/fonts/Roboto-Regular.ttf",
+		"/system/fonts/DroidSans.ttf",
+		nullptr
+	};
+	const char** list = prop ? candidates_prop : candidates_mono;
+	for (int i = 0; list[i]; ++i) {
+		if (access(list[i], R_OK) == 0) {
+			m_fontfile = list[i];
+			break;
+		}
+	}
+	fontCache[m_facename] = m_fontfile;
+#else
 	FcConfig* config = FcInitLoadConfigAndFonts();
 	FcPattern* pat = FcNameParse((const FcChar8*)m_facename.c_str());
 	m_facename+=height;
@@ -439,6 +484,7 @@ OGLFont::OGLFont (int height, bool prop, const char *face, Style style, int orie
 	FcPatternDestroy(font);
 	FcPatternDestroy(pat);
 	FcConfigDestroy(config);
+#endif
 }
 
 OGLFont::~OGLFont ()

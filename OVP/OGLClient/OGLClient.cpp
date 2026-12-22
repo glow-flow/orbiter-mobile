@@ -15,7 +15,13 @@
 #include "VBase.h"
 #include "cloudmgr2.h"
 #include <glm/gtc/matrix_transform.hpp>
+#ifndef __ANDROID__
 #include <fontconfig/fontconfig.h>
+#else
+#include <SDL.h>
+#include <android/log.h>
+static SDL_GLContext g_android_gl_ctx = nullptr;
+#endif
 #include <imgui.h>
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_glfw.h"
@@ -39,7 +45,9 @@ constexpr int splashSize = 21;
 // Initialise module
 DLLCLBK void InitModule (MODULEHANDLE hDLL)
 {
+#ifndef __ANDROID__
 	FcInit();
+#endif
 	g_client = new OGLClient (hDLL);
 	if (!oapiRegisterGraphicsClient (g_client)) {
 		delete g_client;
@@ -52,13 +60,17 @@ DLLCLBK void InitModule (MODULEHANDLE hDLL)
 
 DLLCLBK void ExitModule (MODULEHANDLE hDLL)
 {
+#ifndef __ANDROID__
 	FcFini();
+#endif
 	if (g_client) {
 		oapiUnregisterGraphicsClient (g_client);
 		delete g_client;
 		g_client = 0;
 	}
+#ifndef __ANDROID__
 	FcFini();
+#endif
 }
 
 OGLClient::OGLClient (MODULEHANDLE hInstance):GraphicsClient(hInstance)
@@ -424,6 +436,38 @@ void OGLClient::clbkSetViewportSize(int w, int h) {
 
 GLFWwindow *OGLClient::clbkCreateRenderWindow ()
 {
+#ifdef __ANDROID__
+	if (SDL_InitSubSystem(SDL_INIT_VIDEO) < 0) {
+		__android_log_print(ANDROID_LOG_ERROR, "OrbiterOGL", "SDL_InitSubSystem failed: %s", SDL_GetError());
+		return nullptr;
+	}
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+
+	VIDEODATA *videoData = GetVideoData();
+	int reqW = (videoData && videoData->winw > 0) ? videoData->winw : 1280;
+	int reqH = (videoData && videoData->winh > 0) ? videoData->winh : 720;
+	SDL_Window *sdlWnd = SDL_CreateWindow("Orbiter Mobile",
+		SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+		reqW, reqH, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE);
+	if (!sdlWnd) {
+		__android_log_print(ANDROID_LOG_ERROR, "OrbiterOGL", "SDL_CreateWindow failed: %s", SDL_GetError());
+		return nullptr;
+	}
+	g_android_gl_ctx = SDL_GL_CreateContext(sdlWnd);
+	if (!g_android_gl_ctx) {
+		__android_log_print(ANDROID_LOG_ERROR, "OrbiterOGL", "SDL_GL_CreateContext failed: %s", SDL_GetError());
+		return nullptr;
+	}
+	SDL_GL_MakeCurrent(sdlWnd, g_android_gl_ctx);
+	SDL_GL_SetSwapInterval(1);
+	SDL_GL_GetDrawableSize(sdlWnd, &m_width, &m_height);
+	hRenderWnd = reinterpret_cast<GLFWwindow*>(sdlWnd);
+#else
     glfwWindowHint(
         GLFW_OPENGL_PROFILE,
         GLFW_OPENGL_CORE_PROFILE
@@ -473,6 +517,7 @@ GLFWwindow *OGLClient::clbkCreateRenderWindow ()
         printf("OGLClient: gladLoadGL failed\n");
         exit(-1);
     }
+#endif
 
 	mMeshManager = std::make_unique<OGLMeshManager>();
 	mScene = std::make_unique<Scene>(m_width, m_height);
@@ -500,17 +545,27 @@ GLFWwindow *OGLClient::clbkCreateRenderWindow ()
 	RingManager::GlobalInit();
 	mOverlayShader = Renderer::GetShader("Overlay");
 	mUntexturedShader = Renderer::GetShader("Untextured");
+#ifndef __ANDROID__
 	glEnable( GL_LINE_SMOOTH );
 	glHint( GL_LINE_SMOOTH_HINT, GL_NICEST );
+#endif
 
 	oapiInitGlfw(hRenderWnd);
+#ifdef __ANDROID__
+	ImGui_ImplOpenGL3_Init("#version 300 es");
+#else
 	ImGui_ImplOpenGL3_Init("#version 330");
+#endif
 
 	return hRenderWnd;
 }
 
 void OGLClient::clbkMakeContextCurrent(bool b) {
+#ifdef __ANDROID__
+	SDL_GL_MakeCurrent(reinterpret_cast<SDL_Window*>(hRenderWnd), b ? g_android_gl_ctx : nullptr);
+#else
 	glfwMakeContextCurrent(b ? hRenderWnd : nullptr);
+#endif
 }
 
 /**
@@ -1212,7 +1267,11 @@ void OGLClient::clbkCloseSession (bool fastclose)
 bool OGLClient::clbkDisplayFrame ()
 {
 	Renderer::CheckError("before clbkDisplayFrame");
+#ifdef __ANDROID__
+	SDL_GL_SwapWindow(reinterpret_cast<SDL_Window*>(hRenderWnd));
+#else
 	glfwSwapBuffers(hRenderWnd);
+#endif
 	return true;
 }
 bool OGLClient::clbkClearFrame ()

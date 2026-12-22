@@ -2,7 +2,9 @@
 
 #include <glm/glm.hpp>
 #include <string>
+#ifndef __ANDROID__
 #include <GLFW/glfw3.h>
+#endif
 
 class  Shader
 {

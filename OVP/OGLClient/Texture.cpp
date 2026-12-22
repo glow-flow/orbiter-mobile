@@ -24,6 +24,9 @@
 extern "C" {
 #include "libnsbmp.h"
 }
+#ifdef __ANDROID__
+#include "dds_bcdec.h"
+#endif
 
 using namespace oapi;
 
@@ -162,9 +165,15 @@ static GLuint loadBMPTexture(const char *filename) {
       glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
       Renderer::CheckError("glPixelStorei");
 
+#ifdef __ANDROID__
+      glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA,
+		    bmp.width, bmp.height, 0, GL_RGBA,
+		    GL_UNSIGNED_BYTE, bmp.bitmap);
+#else
       glTexImage2D (GL_TEXTURE_2D, 0, GL_RGB,
 		    bmp.width, bmp.height, 0, GL_RGBA,
 		    GL_UNSIGNED_BYTE, bmp.bitmap);
+#endif
       Renderer::CheckError("glTexImage2D");
 
       glPixelStorei (GL_UNPACK_ALIGNMENT, alignment);
@@ -223,8 +232,12 @@ bool TextureManager::ReadTexture (FILE *file, OGLTexture **ppdds, uint32_t flags
 bool TextureManager::ReadTextureFromMemory (const uint8_t *buf, uint32_t nbuf, OGLTexture **ppdds, uint32_t flags)
 {
     *ppdds = new OGLTexture;
+#ifdef __ANDROID__
+    (*ppdds)->m_TexId = orbiter_android::load_dds_from_memory(buf, nbuf, true);
+#else
     size_t xxx = nbuf;
     (*ppdds)->m_TexId = SOIL_direct_load_DDS_from_memory((const unsigned char *)buf, &xxx, 0, 0, 0);
+#endif
     if((*ppdds)->m_TexId==0) {
 
         printf("%s\n",SOIL_last_result());
@@ -356,24 +369,30 @@ int TextureManager::LoadTextures (const char *fname, OGLTexture **ppdds, uint32_
 	if ((ftex = fopen(cpath, "rb"))) {
 		fclose(ftex);
 
+#ifdef __ANDROID__
+        ntex = orbiter_android::load_dds_blob(cpath, tmp, n, true);
+#else
         ntex = SOIL_direct_load_DDS_blob(
             cpath,
             (int *)tmp,
             n,
             SOIL_FLAG_DDS_LOAD_DIRECT | SOIL_FLAG_TEXTURE_REPEATS);
-            //SOIL_FLAG_DDS_LOAD_DIRECT);
+#endif
 
 	} else if (g_client->TexturePath(fname, cpath)) {
 		ftex = fopen(cpath, "rb");
 		if (ftex) {
 			fclose(ftex);
 
+#ifdef __ANDROID__
+            ntex = orbiter_android::load_dds_blob(cpath, tmp, n, true);
+#else
             ntex = SOIL_direct_load_DDS_blob(
                 cpath,
                 (int *)tmp,
                 n,
                 SOIL_FLAG_DDS_LOAD_DIRECT | SOIL_FLAG_TEXTURE_REPEATS);
-                //SOIL_FLAG_DDS_LOAD_DIRECT);
+#endif
 		}
 	} else {
 //        printf("failed to open %s\n", fname);
