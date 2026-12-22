@@ -19,10 +19,14 @@ jobs:
         run: |
           git submodule update --init --depth 1 Extern OVP
 
-      - name: Install Ninja and CMake
+      - name: Install Ninja, CMake and glslangValidator
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake file
+          sudo apt-get install -y ninja-build cmake file glslang-tools python3
+
+      - name: Validate all 32 OGLClient shaders as GLSL ES 3.00
+        run: |
+          python3 scripts/validate_gles3_shaders.py
 
       - name: Setup Android NDK r27c
         id: setup-ndk

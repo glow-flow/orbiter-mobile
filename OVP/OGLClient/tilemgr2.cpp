@@ -23,6 +23,14 @@
 
 static TEXCRDRANGE2 fullrange = {0,1,0,1};
 
+#ifdef __ANDROID__
+#include <atomic>
+#include <android/log.h>
+std::atomic<int> g_orbiter_android_active_tiles{0};
+static constexpr int ORBITER_ANDROID_MAX_TILES = 384;
+static constexpr int ORBITER_ANDROID_MAX_TILE_LVL = 10;
+#endif
+
 // =======================================================================
 
 // =======================================================================
@@ -40,12 +48,18 @@ Tile::Tile (TileManager2Base *_mgr, int _lvl, int _ilat, int _ilng)
 	lngnbr_lvl = latnbr_lvl = dianbr_lvl = _lvl;
 	state = Invalid;
 	cnt = Centre();
+#ifdef __ANDROID__
+	g_orbiter_android_active_tiles.fetch_add(1, std::memory_order_relaxed);
+#endif
 }
 
 // -----------------------------------------------------------------------
 
 Tile::~Tile ()
 {
+#ifdef __ANDROID__
+	g_orbiter_android_active_tiles.fetch_sub(1, std::memory_order_relaxed);
+#endif
 	if (mesh) delete mesh;
 	if (tex && owntex) tex->Release();
 }
@@ -776,6 +790,11 @@ TileManager2Base::TileManager2Base (const vPlanet *vplanet, int _maxres, int _gr
 {
 	// set persistent parameters
 	prm.maxlvl = std::max (0, _maxres-4);
+#ifdef __ANDROID__
+	if (prm.maxlvl > ORBITER_ANDROID_MAX_TILE_LVL) {
+		prm.maxlvl = ORBITER_ANDROID_MAX_TILE_LVL;
+	}
+#endif
 	gridRes = _gridres;
 
 	obj = vp->Object();
@@ -791,6 +810,12 @@ TileManager2Base::TileManager2Base (const vPlanet *vplanet, int _maxres, int _gr
 void TileManager2Base::GlobalInit()
 {
 	resolutionBias = 4.0 + *(double*)g_client->GetConfigParam (CFGPRM_RESOLUTIONBIAS);
+#ifdef __ANDROID__
+	if (resolutionBias > 3.5) resolutionBias = 3.5;
+	__android_log_print(ANDROID_LOG_INFO, "OrbiterTileMgr",
+		"Android mobile quadtree cap active: max_tiles=%d, max_lvl=%d, res_bias=%.2f",
+		ORBITER_ANDROID_MAX_TILES, ORBITER_ANDROID_MAX_TILE_LVL, resolutionBias);
+#endif
 	int w, h;
 	g_client->clbkGetViewportSize (&w, &h);
 	resolutionScale = 1400.0 / (double)h;

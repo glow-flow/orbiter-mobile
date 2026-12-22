@@ -132,6 +132,13 @@ void TileManager2Base::ProcessNode (QuadTreeNode<TileType> *node)
 		bstepdown = (lvl < tgtres);
 	}
 
+#ifdef __ANDROID__
+	extern std::atomic<int> g_orbiter_android_active_tiles;
+	if (bstepdown && g_orbiter_android_active_tiles.load(std::memory_order_relaxed) >= 384) {
+		bstepdown = false;
+	}
+#endif
+
 	// Recursion to next level: subdivide into 2x2 patch
 	if (bstepdown) {
 		bool subcomplete = true;
