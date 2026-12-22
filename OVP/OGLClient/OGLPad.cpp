@@ -274,7 +274,8 @@ void OGLPad::GetOrigin (int *x, int *y) const
 
 bool OGLPad::Text (int x, int y, const char *str, int len)
 {
-	if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1) {
+	if (!cfont || !str) return false;
+	if(nvgFindFont(s_nvg, cfont->m_facename.c_str()) == -1 && !cfont->m_fontfile.empty()) {
 		nvgCreateFont(s_nvg, cfont->m_facename.c_str(), cfont->m_fontfile.c_str(), cfont->antialiased);
 	}
     nvgFontSize(s_nvg, cfont->m_Height);
@@ -304,10 +305,13 @@ bool OGLPad::Text (int x, int y, const char *str, int len)
 
 bool OGLPad::TextW (int x, int y, const wchar_t *str, int len)
 {
-	printf("OGLPad::TextW\n");
-	abort();
-	exit(EXIT_FAILURE);
-	return true;
+	if (!str) return false;
+	std::string utf8;
+	for (int i = 0; (len < 0 ? str[i] != 0 : i < len && str[i] != 0); ++i) {
+		wchar_t ch = str[i];
+		utf8.push_back((ch < 128) ? static_cast<char>(ch) : '?');
+	}
+	return Text(x, y, utf8.c_str(), static_cast<int>(utf8.size()));
 }
 
 
@@ -342,7 +346,7 @@ void OGLPad::Line (int x0, int y0, int x1, int y1)
 
 void OGLPad::LineTo (int x, int y)
 {
-	if(cpen->m_Style != 0) {
+	if(cpen && cpen->m_Style != 0) {
 	    nvgBeginPath(s_nvg);
 	    nvgMoveTo(s_nvg, m_curX + m_xOrigin, m_curY + m_yOrigin);
 	    nvgLineTo(s_nvg, x + m_xOrigin, y + m_yOrigin);
@@ -431,16 +435,16 @@ OGLFont::OGLFont (int height, bool prop, const char *face, Style style, int orie
 	if(style & Font::BOLD) m_facename+=":bold";
 	if(style & Font::ITALIC) m_facename+=":italic";
 
-	std::string facename = m_facename;
-	facename+=height;
+	std::string facename = m_facename + ":" + std::to_string(height);
 
 	if(auto n = fontCache.find(facename); n!=fontCache.end()) {
+		m_facename = facename;
 		m_fontfile = n->second;
 		return;
 	}
 
 #ifdef __ANDROID__
-	m_facename += height;
+	m_facename = facename;
 	const char* candidates_mono[] = {
 		"/system/fonts/DroidSansMono.ttf",
 		"/system/fonts/RobotoMono-Regular.ttf",

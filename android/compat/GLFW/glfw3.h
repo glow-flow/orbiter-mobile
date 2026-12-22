@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -213,7 +214,7 @@ static inline void glfwGetMonitorWorkarea(GLFWmonitor* monitor, int* x, int* y, 
     if (h) *h = 1080;
 }
 static inline const GLFWvidmode* glfwGetVideoMode(GLFWmonitor* monitor) {
-    static const GLFWvidmode mode = { 2400, 1080, 8, 8, 8, 60 };
+    static GLFWvidmode mode = { 2400, 1080, 8, 8, 8, 60 };
     (void)monitor;
     return &mode;
 }
@@ -234,8 +235,23 @@ static inline void glfwGetWindowPos(GLFWwindow* w, int* x, int* y) { (void)w; if
 static inline void glfwGetWindowSize(GLFWwindow* w, int* width, int* height) { (void)w; if (width) *width = 2400; if (height) *height = 1080; }
 static inline void glfwSetWindowSize(GLFWwindow* w, int width, int height) { (void)w; (void)width; (void)height; }
 
-static inline void glfwGetCursorPos(GLFWwindow* w, double* x, double* y) { (void)w; if (x) *x = 0.0; if (y) *y = 0.0; }
-static inline void glfwSetCursorPos(GLFWwindow* w, double x, double y) { (void)w; (void)x; (void)y; }
+extern double g_orbiter_android_cursor_x;
+extern double g_orbiter_android_cursor_y;
+static inline void glfwGetCursorPos(GLFWwindow* w, double* x, double* y) {
+    (void)w;
+    if (x) *x = g_orbiter_android_cursor_x;
+    if (y) *y = g_orbiter_android_cursor_y;
+}
+static inline void glfwSetCursorPos(GLFWwindow* w, double x, double y) {
+    (void)w;
+    g_orbiter_android_cursor_x = x;
+    g_orbiter_android_cursor_y = y;
+}
+static inline double glfwGetTime(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
 static inline int glfwGetKey(GLFWwindow* w, int key) { (void)w; (void)key; return GLFW_RELEASE; }
 
 static inline GLFWcursorposfun glfwSetCursorPosCallback(GLFWwindow* w, GLFWcursorposfun cb) { (void)w; (void)cb; return NULL; }

@@ -22,28 +22,37 @@ static std::string TranslateGLSLToGLES300(std::string src)
     }
     return src;
 }
+static std::string LoadShaderWithFallback(const std::string& file)
+{
+    std::string primary = std::string("Modules/OGLClient/") + file;
+    std::ifstream check(primary);
+    if (check.is_open()) {
+        check.close();
+        return Shadinclude::load(primary);
+    }
+    std::string fallback = std::string("Shaders/") + file;
+    std::ifstream check2(fallback);
+    if (check2.is_open()) {
+        check2.close();
+        return Shadinclude::load(fallback);
+    }
+    OGLLOG("Shader file not found in Modules/OGLClient/ or Shaders/: %s", file.c_str());
+    return std::string();
+}
 #else
 #define OGLLOG(...) fprintf (stderr, __VA_ARGS__)
 #endif
 
 Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
 {
-    /*
-    std::string vf = std::string("Modules/OGLClient/") + vertexFile;
-    std::ifstream isv(vf);
-    std::stringstream bufv;
-    bufv << isv.rdbuf();
-
-    std::string ff = std::string("Modules/OGLClient/") + fragmentFile;
-    std::ifstream isf(ff);
-    std::stringstream buff;
-    buff << isf.rdbuf();
-*/
+    ShaderID = 0;
     GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
- 
-    std::string tmp = Shadinclude::load(std::string("Modules/OGLClient/") + vertexFile);
+
 #ifdef __ANDROID__
+    std::string tmp = LoadShaderWithFallback(vertexFile);
     tmp = TranslateGLSLToGLES300(tmp);
+#else
+    std::string tmp = Shadinclude::load(std::string("Modules/OGLClient/") + vertexFile);
 #endif
     const GLchar* source = tmp.c_str();
 
@@ -57,22 +66,28 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
         GLint maxLength = 0;
         glGetShaderiv(vertexShader, GL_INFO_LOG_LENGTH, &maxLength);
 
-        std::vector<GLchar> infoLog(maxLength);
-        glGetShaderInfoLog(vertexShader, maxLength, &maxLength, &infoLog[0]);
+        std::string logMsg;
+        if (maxLength > 0) {
+            std::vector<GLchar> infoLog(maxLength + 1, 0);
+            glGetShaderInfoLog(vertexShader, maxLength, &maxLength, infoLog.data());
+            logMsg = infoLog.data();
+        }
 
         glDeleteShader(vertexShader);
-
-        printf("Vertex shader compilation failure! %s\n", &infoLog[0]);
+        OGLLOG("Vertex shader (%s) compilation failure: %s\n", vertexFile.c_str(), logMsg.c_str());
+#ifndef __ANDROID__
         abort();
         exit(-1);
+#endif
         return;
     }
 
     GLuint fragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
-    //tmp = buff.str();
-    tmp = Shadinclude::load(std::string("Modules/OGLClient/") + fragmentFile);
 #ifdef __ANDROID__
+    tmp = LoadShaderWithFallback(fragmentFile);
     tmp = TranslateGLSLToGLES300(tmp);
+#else
+    tmp = Shadinclude::load(std::string("Modules/OGLClient/") + fragmentFile);
 #endif
     source = tmp.c_str();
     glShaderSource(fragmentShader, 1, &source, 0);
@@ -84,15 +99,21 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
         GLint maxLength = 0;
         glGetShaderiv(fragmentShader, GL_INFO_LOG_LENGTH, &maxLength);
 
-        std::vector<GLchar> infoLog(maxLength);
-        glGetShaderInfoLog(fragmentShader, maxLength, &maxLength, &infoLog[0]);
+        std::string logMsg;
+        if (maxLength > 0) {
+            std::vector<GLchar> infoLog(maxLength + 1, 0);
+            glGetShaderInfoLog(fragmentShader, maxLength, &maxLength, infoLog.data());
+            logMsg = infoLog.data();
+        }
 
         glDeleteShader(fragmentShader);
         glDeleteShader(vertexShader);
 
-        printf("Fragment shader compilation failure! %s\n", &infoLog[0]);
+        OGLLOG("Fragment shader (%s) compilation failure: %s\n", fragmentFile.c_str(), logMsg.c_str());
+#ifndef __ANDROID__
         abort();
         exit(-1);
+#endif
         return;
     }
 
@@ -110,184 +131,75 @@ Shader::Shader(const std::string& vertexFile, const std::string& fragmentFile)
         GLint maxLength = 0;
         glGetProgramiv(ShaderID, GL_INFO_LOG_LENGTH, &maxLength);
 
-        std::vector<GLchar> infoLog(maxLength);
-        glGetProgramInfoLog(ShaderID, maxLength, &maxLength, &infoLog[0]);
+        std::string logMsg;
+        if (maxLength > 0) {
+            std::vector<GLchar> infoLog(maxLength + 1, 0);
+            glGetProgramInfoLog(ShaderID, maxLength, &maxLength, infoLog.data());
+            logMsg = infoLog.data();
+        }
 
         glDeleteProgram(ShaderID);
+        ShaderID = 0;
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
 
-        printf("Shader link failure! %s\n", &infoLog[0]);
+        OGLLOG("Shader link failure (%s + %s): %s\n", vertexFile.c_str(), fragmentFile.c_str(), logMsg.c_str());
+#ifndef __ANDROID__
         abort();
         exit(-1);
+#endif
         return;
     }
 
     glDetachShader(ShaderID, vertexShader);
     glDetachShader(ShaderID, fragmentShader);
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
 }
 
 Shader::~Shader()
 {
-    glDeleteProgram(ShaderID);
+    if (ShaderID) {
+        glDeleteProgram(ShaderID);
+    }
 }
-/*
-void Shader::Bind() const
-{
-    glUseProgram(ShaderID);
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUseProgram - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-}
-void Shader::UnBind() const
-{
-    glUseProgram(0);
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUseProgram(0) - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-}
-*/
 
 void Shader::SetMat4(const std::string& name, const glm::mat4& value) const
 {
+    if (!ShaderID) return;
     GLint location = glGetUniformLocation(ShaderID, name.c_str());
-    if(location == -1) {
-        printf("glGetUniformLocation failed for %s\n", name.c_str());
-        //abort();
-        //exit(-1);
-        return;
-    }
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glGetUniformLocation - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-
+    if (location == -1) return;
     glUniformMatrix4fv(location, 1, GL_FALSE, glm::value_ptr(value));
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUniformMatrix4fv - 0x%04X loc=%d %s\n", err, location, name.c_str());
-        abort();
-        exit(-1);
-	}
 }
 
 void Shader::SetVec3(const std::string& name, const glm::vec3& value) const
 {
+    if (!ShaderID) return;
     GLint location = glGetUniformLocation(ShaderID, name.c_str());
-    if(location == -1) {
-        printf("glGetUniformLocation failed for %s\n", name.c_str());
-        return;
-        exit(-1);
-    }
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glGetUniformLocation - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-
+    if (location == -1) return;
     glUniform3fv(location, 1, glm::value_ptr(value));
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUniformMatrix4fv - 0x%04X loc=%d %s\n", err, location, name.c_str());
-        abort();
-        exit(-1);
-	}
 }
 
 void Shader::SetVec4(const std::string& name, const glm::vec4& value) const
 {
+    if (!ShaderID) return;
     GLint location = glGetUniformLocation(ShaderID, name.c_str());
-    if(location == -1) {
-        printf("glGetUniformLocation failed for %s\n", name.c_str());
-        return;
-        exit(-1);
-    }
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glGetUniformLocation - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-
+    if (location == -1) return;
     glUniform4fv(location, 1, glm::value_ptr(value));
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUniformMatrix4fv - 0x%04X loc=%d %s\n", err, location, name.c_str());
-        abort();
-        exit(-1);
-	}
 }
+
 void Shader::SetFloat(const std::string& name, float value) const
 {
+    if (!ShaderID) return;
     GLint location = glGetUniformLocation(ShaderID, name.c_str());
-    if(location == -1) {
-        printf("glGetUniformLocation failed for %s\n", name.c_str());
-        return;
-        exit(-1);
-    }
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glGetUniformLocation - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-
+    if (location == -1) return;
     glUniform1fv(location, 1, &value);
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUniform1fv - 0x%04X loc=%d %s\n", err, location, name.c_str());
-        abort();
-        exit(-1);
-	}
 }
+
 void Shader::SetInt(const std::string& name, int value)
 {
+    if (!ShaderID) return;
     GLint location = glGetUniformLocation(ShaderID, name.c_str());
-    if(location == -1) {
-        printf("glGetUniformLocation failed for %s\n", name.c_str());
-        return;
-        exit(-1);
-    }
-    GLenum err;
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glGetUniformLocation - 0x%04X\n", err);
-        abort();
-        exit(-1);
-	}
-
+    if (location == -1) return;
     glUniform1i(location, value);
-	while((err = glGetError()) != GL_NO_ERROR)
-	{
-	// Process/log the error.
-		printf("GLError: glUniform1fv - 0x%04X loc=%d %s\n", err, location, name.c_str());
-        abort();
-        exit(-1);
-	}
 }

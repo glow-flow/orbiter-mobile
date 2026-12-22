@@ -41,12 +41,13 @@ static unsigned char *load_file(const char *path, size_t *data_size)
         fd = fopen(path, "rb");
         if (!fd) {
                 perror(path);
-                exit(EXIT_FAILURE);
+                return nullptr;
         }
 
         if (stat(path, &sb)) {
                 perror(path);
-                exit(EXIT_FAILURE);
+                fclose(fd);
+                return nullptr;
         }
         size = sb.st_size;
 
@@ -54,13 +55,16 @@ static unsigned char *load_file(const char *path, size_t *data_size)
         if (!buffer) {
                 fprintf(stderr, "Unable to allocate %lld bytes\n",
                                 (long long) size);
-                exit(EXIT_FAILURE);
+                fclose(fd);
+                return nullptr;
         }
 
         n = fread(buffer, 1, size, fd);
         if (n != size) {
                 perror(path);
-                exit(EXIT_FAILURE);
+                free(buffer);
+                fclose(fd);
+                return nullptr;
         }
 
         fclose(fd);
@@ -125,6 +129,10 @@ static GLuint loadBMPTexture(const char *filename) {
 
     /* load file into memory */
     unsigned char *data = load_file(filename, &size);
+    if (!data) {
+            res = 0;
+            goto cleanup;
+    }
 
     /* analyse the BMP */
     code = bmp_analyse(&bmp, size, data);
@@ -239,10 +247,10 @@ bool TextureManager::ReadTextureFromMemory (const uint8_t *buf, uint32_t nbuf, O
     (*ppdds)->m_TexId = SOIL_direct_load_DDS_from_memory((const unsigned char *)buf, &xxx, 0, 0, 0);
 #endif
     if((*ppdds)->m_TexId==0) {
-
-        printf("%s\n",SOIL_last_result());
-        abort();
-        exit(-1);
+        fprintf(stderr, "ReadTextureFromMemory failed: %s\n", SOIL_last_result());
+        delete *ppdds;
+        *ppdds = nullptr;
+        return false;
     }
 
     (*ppdds)->m_RefCnt = 1;
@@ -257,7 +265,7 @@ bool TextureManager::ReadTextureFromMemory (const uint8_t *buf, uint32_t nbuf, O
 
 bool TextureManager::LoadTexture (const char *fname, OGLTexture **ppdds, uint32_t flags)
 {
-    if(!strcasecmp(&fname[strlen(fname) - 4],".bmp")) {
+    if(fname && strlen(fname) >= 4 && !strcasecmp(&fname[strlen(fname) - 4],".bmp")) {
         std::string bmpPath = oapiGetFilePath(fname);
         GLuint tid = loadBMPTexture(bmpPath.c_str());
 
@@ -402,7 +410,7 @@ int TextureManager::LoadTextures (const char *fname, OGLTexture **ppdds, uint32_
     for(int i=0; i<ntex;i++) {
         ppdds[i] = new OGLTexture;
         ppdds[i]->m_InCache = false;
-        ppdds[i]->m_RefCnt = 0;
+        ppdds[i]->m_RefCnt = 1;
         ppdds[i]->m_TexId = tmp[i];
         ppdds[i]->m_FBO = 0;
         ppdds[i]->InitSize();
@@ -959,8 +967,13 @@ OGLTexture *TextureManager::GetTextureForRendering(int w, int h, int attrib)
     GLint oldFB;
 
     GLenum format = GL_RGBA;
-    if(attrib & OAPISURFACE_NOALPHA)
+    GLint internalFormat = GL_RGBA8;
+#ifndef __ANDROID__
+    if(attrib & OAPISURFACE_NOALPHA) {
         format = GL_RGB;
+        internalFormat = GL_RGB8;
+    }
+#endif
 
 	Renderer::CheckError("GetTextureForRendering");
 
@@ -975,7 +988,7 @@ OGLTexture *TextureManager::GetTextureForRendering(int w, int h, int attrib)
     glBindTexture(GL_TEXTURE_2D, tex->m_TexId);
 
     // Give an empty image to OpenGL ( the last "0" )
-    glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, format, GL_UNSIGNED_BYTE, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, w, h, 0, format, GL_UNSIGNED_BYTE, 0);
 
     // Poor filtering. Needed !
 //    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -999,14 +1012,16 @@ OGLTexture *TextureManager::GetTextureForRendering(int w, int h, int attrib)
     glBindRenderbuffer(GL_RENDERBUFFER, tex->m_RBO);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, tex->m_RBO);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, tex->m_RBO);
 
     if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     {
         GLenum t = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        printf("glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE (0x%x)\n", t);
+        fprintf(stderr, "glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE (0x%x)\n", t);
+#ifndef __ANDROID__
         abort();
         exit(-1);
+#endif
     }
 	glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);

@@ -243,10 +243,14 @@ GUIManager::GUIManager()
 
 	hRenderWnd = g_pOrbiter->GetGraphicsClient()->clbkCreateRenderWindow();
 
+#ifndef __ANDROID__
 	GLFWimage icon;
 	icon.pixels = stbi_load("Images/Orbiter.png", &icon.width, &icon.height, 0, 4);
-	glfwSetWindowIcon(hRenderWnd, 1, &icon);
-	stbi_image_free(icon.pixels);
+	if (icon.pixels) {
+		glfwSetWindowIcon(hRenderWnd, 1, &icon);
+		stbi_image_free(icon.pixels);
+	}
+#endif
 
 	// Setup Dear ImGui style
 	//ImGui::StyleColorsDark();
@@ -479,14 +483,14 @@ void GUIManager::key_callback(GLFWwindow* window, int gkey, int scancode, int ac
 		return;
 	}
 	
-	if(gkey == GLFW_KEY_UNKNOWN)
+	if(gkey < 0 || gkey > GLFW_KEY_LAST)
 		return;
 
-	static char glfw2oapi[GLFW_KEY_LAST];
+	static char glfw2oapi[GLFW_KEY_LAST + 1];
 	static int initdone=0;
 	if(!initdone) {
 		initdone=1;
-		memset(glfw2oapi, 0, GLFW_KEY_LAST);
+		memset(glfw2oapi, 0, sizeof(glfw2oapi));
 		glfw2oapi[GLFW_KEY_SPACE]=OAPI_KEY_SPACE;
 		glfw2oapi[GLFW_KEY_APOSTROPHE]=OAPI_KEY_APOSTROPHE;
 		glfw2oapi[GLFW_KEY_COMMA]=OAPI_KEY_COMMA;
@@ -704,7 +708,9 @@ static bool ComboVideoMode(GLFWmonitor *monitor, const GLFWvidmode *selectedMode
 			}
 
 			if(ImGui::Selectable(cbuf, selected )) {
+#ifndef __ANDROID__
 				memcpy((void *)selectedMode, &modes[j], sizeof(GLFWvidmode));
+#endif
 				ret = true;
 			}
 		}

@@ -10,6 +10,9 @@
 //#include <process.h>
 //#include <direct.h>
 #include <stdio.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include <time.h>
 #include <fstream>
 #include <sstream>
@@ -425,10 +428,13 @@ void Orbiter::LoadFixedModules ()
 	if(dir != NULL) {
 		while ((dp = readdir(dir)) != NULL) {
 			auto len = strlen(dp->d_name);
-			if (!strcasecmp(dp->d_name + len - 3, ".so")) {
-				strcpy (cbuf, dp->d_name);
-				cbuf[(strlen(cbuf)-3)] = '\0'; // cut off extension
-				LoadModule (path, cbuf + 3);
+			if (len > 3 && !strcasecmp(dp->d_name + len - 3, ".so")) {
+				strncpy (cbuf, dp->d_name, sizeof(cbuf) - 1);
+				cbuf[sizeof(cbuf) - 1] = '\0';
+				size_t clen = strlen(cbuf);
+				if (clen > 3) cbuf[clen - 3] = '\0'; // cut off extension
+				const char *modName = (strncmp(cbuf, "lib", 3) == 0) ? (cbuf + 3) : cbuf;
+				LoadModule (path, modName);
 			}
 		}
 		closedir(dir);
@@ -468,7 +474,10 @@ MODULEHANDLE Orbiter::LoadModule (const char *path, const char *name, bool fatal
 		nmodule++;
 	} else {
 		const char *err = dlerror();
-		printf ("Failed loading module %s (code %s)\n", cbuf, err);
+		printf ("Failed loading module %s (code %s)\n", cbuf, err ? err : "unknown");
+#ifdef __ANDROID__
+		__android_log_print(ANDROID_LOG_ERROR, "Orbiter", "Failed loading module %s (%s)", cbuf, err ? err : "unknown");
+#endif
 		if(fatal)
 			exit(EXIT_FAILURE);
 		else

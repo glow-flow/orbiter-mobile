@@ -6,6 +6,9 @@
 #include "Orbitersdk.h"
 #include "Orbiter.h"
 #include <dlfcn.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 extern Orbiter *g_pOrbiter;
 extern TimeData td;
@@ -142,9 +145,16 @@ OAPIFUNC MODULEHANDLE oapiModuleLoad (const char *name) {
 		std::string base = (slash != std::string::npos) ? s.substr(slash + 1) : s;
 		if (!base.empty()) {
 			if (void *h = dlopen(base.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
+			const char *err1 = dlerror();
 			if (base.rfind("lib", 0) != 0) {
 				std::string prefixed = "lib" + base;
 				if (void *h = dlopen(prefixed.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
+				const char *err2 = dlerror();
+				__android_log_print(ANDROID_LOG_ERROR, "OrbiterModule",
+					"oapiModuleLoad(%s) failed: %s / %s", name, err1 ? err1 : "?", err2 ? err2 : "?");
+			} else {
+				__android_log_print(ANDROID_LOG_ERROR, "OrbiterModule",
+					"oapiModuleLoad(%s) failed: %s", name, err1 ? err1 : "?");
 			}
 		}
 	}

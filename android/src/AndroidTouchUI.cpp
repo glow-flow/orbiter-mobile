@@ -280,6 +280,7 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
             case SDL_FINGERDOWN: {
                 float px = ev.tfinger.x * screenW;
                 float py = ev.tfinger.y * screenH;
+                glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
                 int slot = AllocFinger(ev.tfinger.fingerId);
                 if (slot >= 0) {
                     g_fingers[slot].startX = px;
@@ -337,6 +338,7 @@ void PollEvents(GUIManager *gui, bool splashScreen) {
                                                g_fingers[slot].startX, g_fingers[slot].startY);
                     }
                     if (g_fingers[slot].draggingCamera) {
+                        glfwSetCursorPos(gui ? gui->hRenderWnd : nullptr, px, py);
                         g_pOrbiter->MouseEvent(oapi::MOUSE_MOVE, oapi::MOUSE_NONE, px, py);
                     }
                 }

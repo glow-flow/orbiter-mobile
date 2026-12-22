@@ -60,8 +60,10 @@ vec3 lumaBasedReinhardToneMapping(vec3 color)
 {
 	//const float gamma=2.2;
 	float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-	float toneMappedLuma = 1.3 * luma / (1. + luma);
-	color *= toneMappedLuma / luma;
+	if (luma > 1e-5) {
+		float toneMappedLuma = 1.3 * luma / (1.0 + luma);
+		color *= toneMappedLuma / luma;
+	}
 	//color = pow(color, vec3(1. / gamma));
 	return color;
 }

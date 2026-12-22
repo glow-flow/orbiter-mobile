@@ -251,6 +251,7 @@ void OGLClient::clbkRender2DPanel (SURFHANDLE *hSurf, MESHHANDLE hMesh, MATRIX3 
 
 	glm::mat4 ortho_proj = glm::ortho(0.0f, (float)g_client->GetScene()->GetCamera()->GetWidth(), (float)g_client->GetScene()->GetCamera()->GetHeight(), 0.0f);
 	static GLuint m_Buffer, m_VAO, IBO;
+	static int vboCapacity = 2048;
 	static bool init = false;
 	if(!init) {
 		init=true;
@@ -263,7 +264,7 @@ void OGLClient::clbkRender2DPanel (SURFHANDLE *hSurf, MESHHANDLE hMesh, MATRIX3 
 		Renderer::CheckError("clbkRender2DPanel glGenBuffers");
 		glBindBuffer(GL_ARRAY_BUFFER, m_Buffer);
 		Renderer::CheckError("clbkRender2DPanel glBindBuffer");
-		glBufferData(GL_ARRAY_BUFFER, 2048 * 4 * sizeof(GLfloat), NULL, GL_DYNAMIC_DRAW);
+		glBufferData(GL_ARRAY_BUFFER, vboCapacity * sizeof(HVTX), NULL, GL_DYNAMIC_DRAW);
 		Renderer::CheckError("clbkRender2DPanel glBufferData");
 		glGenBuffers(1, &IBO);
 		Renderer::CheckError("clbkRender2DPanel glGenBuffers");
@@ -314,9 +315,8 @@ void OGLClient::clbkRender2DPanel (SURFHANDLE *hSurf, MESHHANDLE hMesh, MATRIX3 
 			newsurf = oapiGetTextureHandle (hMesh, grp->TexIdx+1);
 		}
 		if (newsurf != surf) {
-//			pd3dDevice->SetTexture (0, (LPDIRECTDRAWSURFACE7)(surf = newsurf));
 			surf = newsurf;
-			glBindTexture(GL_TEXTURE_2D, ((OGLTexture *)surf)->m_TexId);
+			glBindTexture(GL_TEXTURE_2D, surf ? ((OGLTexture *)surf)->m_TexId : 0);
 		}
 
 		nvtx = grp->nVtx;
@@ -336,7 +336,12 @@ void OGLClient::clbkRender2DPanel (SURFHANDLE *hSurf, MESHHANDLE hMesh, MATRIX3 
 		glBindBuffer(GL_ARRAY_BUFFER, m_Buffer);
 		glBindVertexArray(m_VAO);
 		Renderer::CheckError("clbkRender2DPanel glBindBuffer");
-		glBufferSubData(GL_ARRAY_BUFFER, 0, nvtx * sizeof(HVTX), hvtx);
+		if (nvtx > vboCapacity) {
+			vboCapacity = nvtx;
+			glBufferData(GL_ARRAY_BUFFER, vboCapacity * sizeof(HVTX), hvtx, GL_DYNAMIC_DRAW);
+		} else {
+			glBufferSubData(GL_ARRAY_BUFFER, 0, nvtx * sizeof(HVTX), hvtx);
+		}
 		Renderer::CheckError("clbkRender2DPanel glBufferSubData");
 		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, NULL);
 		Renderer::CheckError("clbkRender2DPanel glVertexAttribPointer");
@@ -348,7 +353,7 @@ void OGLClient::clbkRender2DPanel (SURFHANDLE *hSurf, MESHHANDLE hMesh, MATRIX3 
 
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IBO);
 		Renderer::CheckError("clbkRender2DPanel glBindBuffer");
-		glBufferData(GL_ELEMENT_ARRAY_BUFFER, grp->nIdx * 2, grp->Idx, GL_STATIC_DRAW);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, grp->nIdx * 2, grp->Idx, GL_DYNAMIC_DRAW);
 		Renderer::CheckError("clbkRender2DPanel glBufferData");
 
 		glDrawElements(GL_TRIANGLES, grp->nIdx, GL_UNSIGNED_SHORT, 0);
@@ -591,7 +596,15 @@ void OGLClient::clbkMakeContextCurrent(bool b) {
 void OGLClient::clbkDestroyRenderWindow (bool fastclose)
 {
 	GraphicsClient::clbkDestroyRenderWindow (fastclose);
-	//Cleanup3DEnvironment();
+#ifdef __ANDROID__
+	if (g_android_gl_ctx) {
+		SDL_GL_DeleteContext(g_android_gl_ctx);
+		g_android_gl_ctx = nullptr;
+	}
+	if (hRenderWnd) {
+		SDL_DestroyWindow(reinterpret_cast<SDL_Window*>(hRenderWnd));
+	}
+#endif
 	hRenderWnd = NULL;
 }
 

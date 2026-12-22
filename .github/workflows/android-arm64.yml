@@ -83,14 +83,26 @@ jobs:
           # Copy matching SDL2 2.30.10 Android Java classes
           cp -r build/android-arm64-release/_deps/sdl2-src/android-project/app/src/main/java/org/libsdl/app/*.java "$SDLJAVA/"
 
-          # Stage compact Orbiter runtime assets (shaders, configs, scenarios, vessel meshes)
-          mkdir -p "$ASSETS/Shaders" "$ASSETS/Config" "$ASSETS/Scenarios" "$ASSETS/Meshes" "$ASSETS/Script"
-          cp -r OVP/OGLClient/shaders/* "$ASSETS/Shaders/"
+          # Stage compact Orbiter runtime assets (shaders, configs, scenarios, meshes, textures, audio, images)
+          mkdir -p "$ASSETS/Modules/OGLClient" "$ASSETS/Shaders" "$ASSETS/Config" "$ASSETS/Scenarios" "$ASSETS/Meshes" "$ASSETS/Script" "$ASSETS/Textures" "$ASSETS/Sound" "$ASSETS/Images"
+          cp -r OVP/OGLClient/shaders/* "$ASSETS/Modules/OGLClient/"
           if [ -d Config ]; then cp -r Config/* "$ASSETS/Config/"; fi
           if [ -d Scenarios ]; then cp -r Scenarios/* "$ASSETS/Scenarios/"; fi
+          if [ -d Textures ]; then cp -r Textures/* "$ASSETS/Textures/"; fi
+          if [ -d Sound ]; then cp -r Sound/* "$ASSETS/Sound/"; fi
+          if [ -d Images ]; then cp -r Images/* "$ASSETS/Images/"; fi
           if [ -d build/android-arm64-release/Config ]; then cp -r build/android-arm64-release/Config/* "$ASSETS/Config/"; fi
           if [ -d build/android-arm64-release/Meshes ]; then cp -r build/android-arm64-release/Meshes/* "$ASSETS/Meshes/"; fi
           if [ -d build/android-arm64-release/Script ]; then cp -r build/android-arm64-release/Script/* "$ASSETS/Script/"; fi
+          if [ -d build/android-arm64-release/Textures ]; then cp -r build/android-arm64-release/Textures/* "$ASSETS/Textures/"; fi
+          if [ -d build/android-arm64-release/Sound ]; then cp -r build/android-arm64-release/Sound/* "$ASSETS/Sound/"; fi
+          if [ -f Sound/XRSound/XRSound/assets/XRSound.cfg ]; then cp Sound/XRSound/XRSound/assets/XRSound.cfg "$ASSETS/XRSound.cfg"; fi
+          if [ -f XRSound.cfg ]; then cp XRSound.cfg "$ASSETS/XRSound.cfg"; fi
+          # Remove empty directories so AssetManager never hits an empty leaf dir
+          find "$ASSETS" -type d -empty -delete
+          # Fail CI if mandatory boot assets are missing
+          test -f "$ASSETS/Modules/OGLClient/Mesh.vs"
+          test -f "$ASSETS/Config/Sol.cfg"
           ls -lh "$JNILIBS"
           du -sh "$JNILIBS" "$ASSETS"
 

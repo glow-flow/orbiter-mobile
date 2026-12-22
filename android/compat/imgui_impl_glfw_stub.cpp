@@ -4,6 +4,11 @@
 #include <imgui/imgui.h>
 #include <SDL.h>
 
+extern "C" {
+double g_orbiter_android_cursor_x = 0.0;
+double g_orbiter_android_cursor_y = 0.0;
+}
+
 static SDL_Window *g_imgui_sdl_window = nullptr;
 static Uint64 g_imgui_last_time = 0;
 

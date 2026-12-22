@@ -27,7 +27,7 @@ static TEXCRDRANGE2 fullrange = {0,1,0,1};
 #include <atomic>
 #include <android/log.h>
 std::atomic<int> g_orbiter_android_active_tiles{0};
-static constexpr int ORBITER_ANDROID_MAX_TILES = 384;
+static constexpr int ORBITER_ANDROID_MAX_TILES = 192;
 static constexpr int ORBITER_ANDROID_MAX_TILE_LVL = 10;
 #endif
 
@@ -564,44 +564,16 @@ void VBMESH_TS::Upload()
 	sizeof(N2TVERTEX),                  // stride
 	(void*)0            // array buffer offset
 	);
-	Renderer::CheckError("glVertexAttribPointer0");
 	glEnableVertexAttribArray(0);
 
-	glVertexAttribPointer(
-	1,                  // attribute 0. No particular reason for 0, but must match the layout in the shader.
-	3,                  // size
-	GL_FLOAT,           // type
-	GL_FALSE,           // normalized?
-	sizeof(N2TVERTEX),                  // stride
-	(void*)12            // array buffer offset
-	);
-	Renderer::CheckError("glVertexAttribPointer");
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(N2TVERTEX), (void*)12);
 	glEnableVertexAttribArray(1);
-	Renderer::CheckError("glEnableVertexAttribArray1");
 
-	glVertexAttribPointer(
-	2,                  // attribute 0. No particular reason for 0, but must match the layout in the shader.
-	2,                  // size
-	GL_FLOAT,           // type
-	GL_FALSE,           // normalized?
-	sizeof(N2TVERTEX),                  // stride
-	(void*)24            // array buffer offset
-	);
-	Renderer::CheckError("glVertexAttribPointer");
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(N2TVERTEX), (void*)24);
 	glEnableVertexAttribArray(2);
-	Renderer::CheckError("glEnableVertexAttribArray2");
 
-	glVertexAttribPointer(
-	3,                  // attribute 0. No particular reason for 0, but must match the layout in the shader.
-	2,                  // size
-	GL_FLOAT,           // type
-	GL_FALSE,           // normalized?
-	sizeof(N2TVERTEX),                  // stride
-	(void*)32            // array buffer offset
-	);
-	Renderer::CheckError("glVertexAttribPointer");
+	glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(N2TVERTEX), (void*)32);
 	glEnableVertexAttribArray(3);
-	Renderer::CheckError("glEnableVertexAttribArray3");
 
 	IBO = std::make_unique<IndexBuffer>(idx, ni);
 	IBO->Bind();
@@ -657,10 +629,13 @@ bool TileLoader::LoadTileAsync (Tile *tile)
 	}
 
 	if (nqueue == MAXQUEUE2) { // queue full
-		int maxlvl, maxlvl_idx = 0;
-		for (i = 1, maxlvl = queue[0].tile->lvl; i < nqueue; i++)
-			if (queue[i].tile->lvl > maxlvl)
-				maxlvl = queue[i].tile->lvl, maxlvl_idx = i;
+		int first_idx = queue_out % MAXQUEUE2;
+		int maxlvl = queue[first_idx].tile->lvl, maxlvl_idx = first_idx;
+		for (i = 1; i < nqueue; i++) {
+			int idx = (i + queue_out) % MAXQUEUE2;
+			if (queue[idx].tile->lvl > maxlvl)
+				maxlvl = queue[idx].tile->lvl, maxlvl_idx = idx;
+		}
 		if (maxlvl > tile->lvl) { // replace the highest level queued tile (load from lowest to highest)
 			queue[maxlvl_idx].tile->state = Tile::Invalid;
 			queue[maxlvl_idx].tile = tile;
