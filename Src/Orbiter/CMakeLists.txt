@@ -149,6 +149,8 @@ set(Orbiter_depends
 # Orbiter executable (graphics server version)
 if(ANDROID OR ORBITER_ANDROID)
 	add_library(Orbiter_server SHARED ${common_src})
+	add_library(main SHARED ${CMAKE_SOURCE_DIR}/android/src/AndroidMain.cpp)
+	target_link_libraries(main PRIVATE Orbiter_server SDL2::SDL2 log)
 else()
 	add_executable(Orbiter_server ${common_src})
 endif()

@@ -148,7 +148,7 @@ int _matherr(struct _exception *except )
 #include <fenv.h>
 
 #ifdef __ANDROID__
-extern "C" int orbiter_main(int argc, const char *argv[])
+extern "C" __attribute__((visibility("default"))) int orbiter_main(int argc, const char *argv[])
 #else
 int main(int argc, const char *argv[])
 #endif

@@ -134,8 +134,23 @@ void Module::clbkPause (bool pause)
 
 
 OAPIFUNC MODULEHANDLE oapiModuleLoad (const char *name) {
+#ifdef __ANDROID__
+	// On Android 10+ (W^X), dlopen loads packaged shared libraries by basename from nativeLibraryDir.
+	if (name) {
+		std::string s(name);
+		size_t slash = s.find_last_of("/\\");
+		std::string base = (slash != std::string::npos) ? s.substr(slash + 1) : s;
+		if (!base.empty()) {
+			if (void *h = dlopen(base.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
+			if (base.rfind("lib", 0) != 0) {
+				std::string prefixed = "lib" + base;
+				if (void *h = dlopen(prefixed.c_str(), RTLD_LAZY | RTLD_GLOBAL)) return h;
+			}
+		}
+	}
+#endif
 	std::string path = oapiGetFilePath(name);
-	#ifdef RTLD_DEEPBIND
+#ifdef RTLD_DEEPBIND
 	return dlopen(path.c_str(), RTLD_LAZY|RTLD_GLOBAL|RTLD_DEEPBIND);
 #else
 	return dlopen(path.c_str(), RTLD_LAZY|RTLD_GLOBAL);

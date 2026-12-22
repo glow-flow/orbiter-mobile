@@ -9,7 +9,7 @@ on:
 
 jobs:
   android-arm64-core:
-    name: Android NDK r27c (arm64-v8a)
+    name: Android NDK r27c (arm64-v8a) & APK
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -19,7 +19,7 @@ jobs:
         run: |
           git submodule update --init --depth 1 Extern OVP
 
-      - name: Install Ninja, CMake and glslangValidator
+      - name: Install Ninja, CMake, glslangValidator and libglm-dev
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake file glslang-tools python3 libglm-dev
@@ -45,13 +45,78 @@ jobs:
         run: |
           cmake --preset android-arm64-release -DORBITER_HOST_MESHC=${{ github.workspace }}/build/host-meshc
 
-      - name: Build Stage 7 Android Core, Touch UI, OGLClient, DeltaGlider & XRSound
+      - name: Build Stage 8 Android Core, Touch UI, OGLClient, DeltaGlider, XRSound & libmain
         run: |
-          cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon OGLClient ShuttlePB ISS DeltaGlider XRSound_dll -j$(nproc)
+          cmake --build build/android-arm64-release --target Orbiter_server Orbitersdk Vsop87 Earth Moon OGLClient ShuttlePB ISS DeltaGlider XRSound_dll main -j$(nproc)
 
       - name: Verify ARM64 ELF binaries
         run: |
           find build/android-arm64-release -name "*.so" -exec file {} \;
+
+      - name: Stage stripped ARM64 .so libraries, SDL2 Java sources & Orbiter assets
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          JNILIBS="android/app/src/main/jniLibs/arm64-v8a"
+          ASSETS="android/app/src/main/assets/orbiter"
+          SDLJAVA="android/app/src/main/java/org/libsdl/app"
+          STRIP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          mkdir -p "$JNILIBS" "$ASSETS" "$SDLJAVA"
+
+          # Copy and strip all built ARM64 shared libraries
+          for so in \
+            build/android-arm64-release/_deps/sdl2-build/libSDL2.so \
+            build/android-arm64-release/Src/Orbiter/libOrbiter.so \
+            build/android-arm64-release/Src/Orbiter/libmain.so \
+            build/android-arm64-release/OVP/OGLClient/libOGLClient.so \
+            build/android-arm64-release/Sound/XRSound/XRSound/src/libXRSound.so \
+            build/android-arm64-release/Src/Vessel/DeltaGlider/libDeltaGlider.so \
+            build/android-arm64-release/Src/Vessel/ShuttlePB/libShuttlePB.so \
+            build/android-arm64-release/Src/Celbody/Vsop87/libVsop87.so \
+            build/android-arm64-release/Src/Celbody/Vsop87/Earth/libEarth.so \
+            build/android-arm64-release/Src/Celbody/Moon/libMoon.so; do
+            cp "$so" "$JNILIBS/"
+          done
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNILIBS/"
+          "$STRIP" --strip-unneeded "$JNILIBS"/*.so
+
+          # Copy matching SDL2 2.30.10 Android Java classes
+          cp -r build/android-arm64-release/_deps/sdl2-src/android-project/app/src/main/java/org/libsdl/app/*.java "$SDLJAVA/"
+
+          # Stage compact Orbiter runtime assets (shaders, configs, scenarios, vessel meshes)
+          mkdir -p "$ASSETS/Shaders" "$ASSETS/Config" "$ASSETS/Scenarios" "$ASSETS/Meshes" "$ASSETS/Script"
+          cp -r OVP/OGLClient/shaders/* "$ASSETS/Shaders/"
+          if [ -d Config ]; then cp -r Config/* "$ASSETS/Config/"; fi
+          if [ -d Scenarios ]; then cp -r Scenarios/* "$ASSETS/Scenarios/"; fi
+          if [ -d build/android-arm64-release/Config ]; then cp -r build/android-arm64-release/Config/* "$ASSETS/Config/"; fi
+          if [ -d build/android-arm64-release/Meshes ]; then cp -r build/android-arm64-release/Meshes/* "$ASSETS/Meshes/"; fi
+          if [ -d build/android-arm64-release/Script ]; then cp -r build/android-arm64-release/Script/* "$ASSETS/Script/"; fi
+          ls -lh "$JNILIBS"
+          du -sh "$JNILIBS" "$ASSETS"
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android arm64-v8a Debug APK
+        run: |
+          gradle -p android assembleDebug --no-daemon
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep '\.so$'
+
+      - name: Upload Orbiter Mobile APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbiter-mobile-arm64-v8a-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
 
   linux-baseline:
     name: Linux x64 Baseline Configure Check
