@@ -15,6 +15,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Initialize required Extern submodules
+        run: |
+          git submodule update --init --depth 1 Extern/imgui Extern/imgui-node-editor Extern/imgui-knobs
+
       - name: Install Ninja and CMake
         run: |
           sudo apt-get update
@@ -43,6 +47,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Initialize required submodules (excluding Addons)
+        run: |
+          git submodule update --init --depth 1 Extern OVP
+
       - name: Install Linux baseline dependencies
         run: |
           sudo apt-get update
@@ -50,4 +58,4 @@ jobs:
 
       - name: Configure Linux x64 baseline
         run: |
-          cmake --preset linux-x64-release -DORBITER_COPY_DATA=OFF
+          cmake --preset linux-x64-release -DORBITER_COPY_DATA=OFF -DORBITER_BUILD_ADDONS=OFF
